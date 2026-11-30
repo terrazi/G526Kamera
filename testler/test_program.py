@@ -193,6 +193,14 @@ def test_eksi_isareti_cevapta_korunur_ve_eksi_diye_okunur():
     assert T.clean_for_speech("Soru 5, Adana, -(x+1)") == "Soru 5, Adana, eksi (x+1)" and T.clean_for_speech("a < -2") == "a < eksi 2"
     assert T.clean_for_speech("Soru 4, Adana, (-2, 3)") == "Soru 4, Adana, (eksi 2, 3)"
     assert T.clean_for_speech("Soru 13, Ceyhan, -Örgütsel") == "Soru 13, Ceyhan, -Örgütsel", "sözcüğün önündeki tire eksi diye okunmaz"
+    # 4.4 (gerçek sınama 29.11.2026, ALES: cevap "+, +, −" iken "+, +" yazıldı): işaret dizisinde baştaki ve sondaki eksi atılmaz
+    assert A.parse("Soru 6, Ceyhan, +, +, −")["text"] == "+, +, -" and A.parse("Soru 6, Erzurum, −, +, +")["text"] == "-, +, +"
+    assert A.parse("Soru 6, Bursa, -, +, -")["spoken"] == "Soru 6, Bursa, -, +, -" and A.parse("Soru 6, Ceyhan: + + -")["text"] == "+, +, -"
+    assert A.parse("Soru 6, Ceyhan, +,+,–")["text"] == "+, +, -" and A.parse("Soru 6, Ceyhan, +, +")["text"] == "+, +"
+    assert A.parse("Soru 2, Bursa, Yönetim -")["text"] == "Yönetim" and A.parse("Soru 7, Adana, -")["text"] == "", "tek tire ayraç kalır"
+    assert T.clean_for_speech("Soru 6, Ceyhan, +, +, -") == "Soru 6, Ceyhan, artı, artı, eksi"
+    assert T.clean_for_speech("Soru 6, Erzurum, -, +, +") == "Soru 6, Erzurum, eksi, artı, artı"
+    assert T.clean_for_speech("2020 - 2021") == "2020 - 2021" and T.clean_for_speech("Sonuç -") == "Sonuç -"
 
 
 def test_yuksek_dusunmede_sure_dolunca_siradaki_modeller_olagan_duzeyde_sorulur(settings, monkeypatch):

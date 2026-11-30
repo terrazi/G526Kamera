@@ -1,4 +1,4 @@
-SESLI KONTROL - WINDOWS SURUMU 4.3
+SESLI KONTROL - WINDOWS SURUMU 4.4
 ==================================
 iPhone programinin son surumunun (885ddbc) Windows karsiligidir: ayni tarama duzeni, ayni Gemini talimati, ayni cevap
 bicimi (Soru N, sik sozcugu, cevap metni), ayni model sirasi ve "kaynaklara gore cevaplama".
@@ -41,6 +41,10 @@ DAHA DOGRU COZUM ICIN (4.1 ile geldi, Ayarlar > Gemini)
                            olunca her soru daha dikkatli cozulur. Parcalarin ucu birden sorulur, cevaplar belge sirasiyla
                            yazilir ve okunur. Bir parca cevaplanamazsa digerleri yine gelir; eksik sayfalar notlarda yazar.
   * Model basina bekleme : 240 saniyedir (yuksek dusunme duzeyi daha uzun surebilir).
+
+4.4 ILE GELENLER
+  * Isaret dizisi       : cevap bir isaret dizisiyse ("+, +, -": sayilarin isaretleri) bastaki ve sondaki eksi artik dusmuyor
+                           ("+, +, -" yerine "+, +" yaziliyordu). Sesli okumada "arti, arti, eksi" denir.
 
 4.3 ILE GELENLER
   * Eksi isareti        : eksi artik yalniz rakamin onunde degil, degiskenin ("-x + 3", "-a/b"), parantezin ("-(x+1)") ve

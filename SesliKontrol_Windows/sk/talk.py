@@ -24,6 +24,9 @@ _PERCENT_BEFORE = re.compile(r"%\s*(\d+(?:[.,]\d+)?)")
 # Değerin hemen önündeki eksi işareti ("-39", "−1/3", "-x", "-(a+b)"): satır başında ya da boşluk / noktalama / karşılaştırma işaretinden
 # sonra; ardından rakam, kök, parantez ya da tek harfli değişken gelir. "3-5" gibi aralıklara, "2020 - 2021" gibi ayraç tirelerine ve
 # sözcüklerin önündeki tireye ("-Örgütsel") dokunulmaz.
+# İşaret dizisindeki tek başına duran işaretler ("+, +, -" -> "artı, artı, eksi"): önünde satır başı ya da virgül, ardında virgül ya da satır sonu
+_LONE_PLUS = re.compile(r"(?:(?<=,\s)|(?<=,)|^)\+(?=\s*(?:,|$))")
+_LONE_MINUS = re.compile(r"(?:(?<=,\s)|(?<=,)|^)[-−–](?=\s*(?:,|$))")
 _MINUS = re.compile(r"(?<![^\s,;:(=<>])[-−–](?=\d|√|\(|[^\W\d_](?![^\W\d_]))")
 _ABBREV = {"sn", "dr", "prof", "doç", "doc", "no", "md", "vb", "vs", "bkz", "say", "tel", "sk", "mah", "cad", "ltd",
            "şti", "sti", "yrd", "öğr", "ogr", "uzm", "av", "mad", "böl", "bol", "fak", "üni", "uni", "tc", "t.c"}
@@ -50,6 +53,7 @@ def clean_for_speech(text):
     s = s.replace("**", "").replace("__", "").replace("`", "").replace("~~", "")
     s = re.sub(r"(?<![\w*])\*(?!\s)|(?<!\s)\*(?![\w*])", "", s)          # tek yıldız (italik)
     s = s.replace("|", ", ")
+    s = _LONE_MINUS.sub("eksi", _LONE_PLUS.sub("artı", s))
     s = _MINUS.sub("eksi ", s)
     s = _PERCENT_AFTER.sub(r"yüzde \1", s)
     s = _PERCENT_BEFORE.sub(r"yüzde \1", s)

@@ -147,12 +147,27 @@ def _signed_start(text):
     return first.isalpha() and not text[1:2].isalpha()
 
 
+_SIGN_LIST = re.compile(r"^[+\-–—−](?:\s*[,;]?\s*[+\-–—−])+$")
+
+
+def _sign_list(tail):
+    """Cevap bir işaret dizisi mi ("+, +, −": a, b ve c sayılarının işaretleri)? Öyleyse baştaki ve sondaki eksi ayraç sanılıp atılmaz
+    (gerçek sınama 29.11.2026, ALES: cevap "+, +, −" iken "+, +" yazıldı). Eksiler "-" olur, işaretler virgülle ayrılır. Değilse None."""
+    body = tail.strip(" \t\r\n,:;")
+    if not _SIGN_LIST.match(body):
+        return None
+    return ", ".join("+" if c == "+" else "-" for c in body if c == "+" or c in _DASHES)
+
+
 def _answer_text(rest, cut):
     """Şık sözcüğünden sonraki cevap metni: baştaki ve sondaki ayraçlar atılır. Değerin hemen önünde (arada boşluk olmadan) duran tire
     ayraç değil eksi işaretidir ve korunur: "Soru 10, Ceyhan, -39" -> "-39", "Soru 9, Bursa, -x + 3" -> "-x + 3". (26.11.2026, ALES 2023/3:
     cevabı -39 ve -1/3 olan sorular "39" ve "1/3" diye yazılıp okundu.) Eksi hangi işaretle yazılırsa yazılsın ("-", "–", "−") "-" olarak
     yazılır. "Soru 4 - Denizli - 39" ve "Soru 4-Denizli-39" yazımlarında tire ayraçtır, sayı artı kalır."""
     tail = rest[cut + 1:]
+    signs = _sign_list(tail)
+    if signs:
+        return signs
     text = tail.strip(" \t\r\n" + _SEPARATORS)
     if not _signed_start(text):
         return text
