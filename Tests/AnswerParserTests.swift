@@ -119,6 +119,27 @@ final class AnswerParserTests: XCTestCase {
         XCTAssertEqual(AnswerParser.parse("Soru 1 - Adana").spoken, "Soru 1, Adana")
     }
 
+    /// Gerçek sınama 29.11.2026 (ALES, a, b ve c'nin işaretleri): cevap "+, +, −" iken "+, +" yazıldı; sondaki eksi ayraç sanılıp atılıyordu
+    func testTheSignsInASignListAreAllKept() {
+        XCTAssertEqual(AnswerParser.parse("Soru 6, Ceyhan, +, +, −").text, "+, +, -")
+        XCTAssertEqual(AnswerParser.parse("Soru 6, Ceyhan, +, +, −").spoken, "Soru 6, Ceyhan, +, +, -")
+        XCTAssertEqual(AnswerParser.parse("Soru 6, Erzurum, −, +, +").text, "-, +, +")
+        XCTAssertEqual(AnswerParser.parse("Soru 6, Bursa, -, +, -").text, "-, +, -")
+        XCTAssertEqual(AnswerParser.parse("Soru 6, Ceyhan: + + -").text, "+, +, -")
+        XCTAssertEqual(AnswerParser.parse("Soru 6, Ceyhan, +,+,–").text, "+, +, -")
+        XCTAssertEqual(AnswerParser.parse("Soru 6, Ceyhan, -, -").text, "-, -")
+        XCTAssertEqual(AnswerParser.parse("Soru 6, Ceyhan, +, +").text, "+, +")
+        // Tek tire ve sözcükten sonraki tire ayraç kalır
+        XCTAssertEqual(AnswerParser.parse("Soru 7, Adana, -").text, "")
+        XCTAssertEqual(AnswerParser.parse("Soru 2, Bursa, Yönetim -").text, "Yönetim")
+        XCTAssertEqual(AnswerParser.parse("Soru 10, Ceyhan, -39").text, "-39")
+        // Seslendirme: "artı, artı, eksi"
+        XCTAssertEqual(SpokenText.forVoice("Soru 6, Ceyhan, +, +, -"), "Soru 6, Ceyhan, artı, artı, eksi")
+        XCTAssertEqual(SpokenText.forVoice("Soru 6, Erzurum, -, +, +"), "Soru 6, Erzurum, eksi, artı, artı")
+        XCTAssertEqual(SpokenText.forVoice("Soru 9, Bursa, -x + 3"), "Soru 9, Bursa, eksi x + 3")
+        XCTAssertEqual(SpokenText.forVoice("Sonuç -"), "Sonuç -")
+    }
+
     /// Telefonun sesi tireyi okumaz: seslendirilirken değerin önündeki eksi "eksi" diye söylenir; yazıda "-" kalır
     func testTheMinusSignIsSpokenAsEksi() {
         XCTAssertEqual(SpokenText.forVoice("Soru 10, Ceyhan, -39"), "Soru 10, Ceyhan, eksi 39")

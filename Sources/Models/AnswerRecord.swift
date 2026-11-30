@@ -19,11 +19,19 @@ struct AnswerRecord: Identifiable, Equatable {
 /// tirelerine ve sözcüklerin önündeki tireye dokunulmaz. Ekranda ve cevaplar dosyasında işaret "-" olarak kalır.
 enum SpokenText {
     private static let minus = try? NSRegularExpression(pattern: "(?<![^\\s,;:(=<>])[-−–](?=\\d|√|\\(|\\p{L}(?!\\p{L}))", options: [])
+    /// İşaret dizisinde tek başına duran işaretler ("+, +, -" → "artı, artı, eksi"): önünde metnin başı ya da virgül, ardında virgül ya da metnin sonu
+    private static let lonePlus = try? NSRegularExpression(pattern: "(?:(?<=,\\s)|(?<=,)|^)\\+(?=\\s*(?:,|$))", options: [])
+    private static let loneMinus = try? NSRegularExpression(pattern: "(?:(?<=,\\s)|(?<=,)|^)[-−–](?=\\s*(?:,|$))", options: [])
 
     static func forVoice(_ text: String) -> String {
-        guard let pattern = minus, text.contains(where: { $0 == "-" || $0 == "−" || $0 == "–" }) else { return text }
-        let whole = NSRange(text.startIndex..<text.endIndex, in: text)
-        return pattern.stringByReplacingMatches(in: text, options: [], range: whole, withTemplate: "eksi ")
+        guard text.contains(where: { $0 == "-" || $0 == "−" || $0 == "–" || $0 == "+" }) else { return text }
+        var result = text
+        for (pattern, word) in [(lonePlus, "artı"), (loneMinus, "eksi"), (minus, "eksi ")] {
+            guard let pattern = pattern else { continue }
+            let whole = NSRange(result.startIndex..<result.endIndex, in: result)
+            result = pattern.stringByReplacingMatches(in: result, options: [], range: whole, withTemplate: word)
+        }
+        return result
     }
 }
 
@@ -52,6 +60,15 @@ enum AnswerParser {
         return !(second?.isLetter ?? false)
     }
 
+    /// Cevap bir işaret dizisi mi ("+, +, −": a, b ve c sayılarının işaretleri)? Öyleyse baştaki ve sondaki eksi ayraç sanılıp atılmaz (gerçek
+    /// sınama 29.11.2026, ALES: cevap "+, +, −" iken "+, +" yazıldı). Eksiler "-" olur, işaretler virgülle ayrılır. İşaret dizisi değilse `nil`;
+    /// tek bir işaret dizi sayılmaz ("Soru 7, Adana, -" yazımında tire ayraç kalır).
+    static func signList(_ tail: Substring) -> String? {
+        let body = String(tail).trimmingCharacters(in: CharacterSet(charactersIn: ",:;").union(.whitespacesAndNewlines))
+        guard body.range(of: "^[+\\-–—−](?:\\s*[,;]?\\s*[+\\-–—−])+$", options: .regularExpression) != nil else { return nil }
+        return body.filter { $0 == "+" || dashes.contains($0) }.map { $0 == "+" ? "+" : "-" }.joined(separator: ", ")
+    }
+
     /// Şık sözcüğünden sonraki cevap metni: baştaki ve sondaki ayraçlar atılır. Değerin hemen önünde (arada boşluk olmadan) duran tire ayraç değil
     /// eksi işaretidir ve korunur: "Soru 10, Ceyhan, -39" → "-39", "Soru 9, Bursa, -x + 3" → "-x + 3". (Gerçek sınama 26.11.2026, ALES 2023/3:
     /// cevabı -39 ve -1/3 olan sorular "39" ve "1/3" diye yazılıp okundu; kullanıcı 30.11.2026: "program eksileri tanımıyor".) Eksi hangi işaretle
@@ -59,6 +76,7 @@ enum AnswerParser {
     /// `cut`: şık sözcüğünü bitiren ayracın yeri.
     static func answerText(_ rest: String, cut: String.Index) -> String {
         let tail = rest[rest.index(after: cut)...]
+        if let signs = signList(tail) { return signs }
         let body = tail.drop(while: { $0.isWhitespace || separators.contains($0) })
         let text = String(body).trimmingCharacters(in: CharacterSet(charactersIn: ",-–—−:; ").union(.whitespacesAndNewlines))
         guard startsSigned(text) else { return text }
