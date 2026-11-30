@@ -21,9 +21,10 @@ _BULLET = re.compile(r"^\s*(?:[-*•▪◦–—]+|\d{1,2}[.)])\s+", re.M)
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s*", re.M)
 _PERCENT_AFTER = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
 _PERCENT_BEFORE = re.compile(r"%\s*(\d+(?:[.,]\d+)?)")
-# Sayının hemen önündeki eksi işareti ("-39", "−1/3"): satır başında ya da boşluk / noktalama / karşılaştırma işaretinden sonra.
-# "3-5" gibi aralıklara ve "2020 - 2021" gibi ayraç tirelerine dokunulmaz.
-_MINUS = re.compile(r"(?<![^\s,;:(=<>])[-−–](?=\d|√)")
+# Değerin hemen önündeki eksi işareti ("-39", "−1/3", "-x", "-(a+b)"): satır başında ya da boşluk / noktalama / karşılaştırma işaretinden
+# sonra; ardından rakam, kök, parantez ya da tek harfli değişken gelir. "3-5" gibi aralıklara, "2020 - 2021" gibi ayraç tirelerine ve
+# sözcüklerin önündeki tireye ("-Örgütsel") dokunulmaz.
+_MINUS = re.compile(r"(?<![^\s,;:(=<>])[-−–](?=\d|√|\(|[^\W\d_](?![^\W\d_]))")
 _ABBREV = {"sn", "dr", "prof", "doç", "doc", "no", "md", "vb", "vs", "bkz", "say", "tel", "sk", "mah", "cad", "ltd",
            "şti", "sti", "yrd", "öğr", "ogr", "uzm", "av", "mad", "böl", "bol", "fak", "üni", "uni", "tc", "t.c"}
 

@@ -107,7 +107,7 @@ def doc_text(expected, name="", extra="", pages=None):
 # ----------------------------------------------------------------- cevap satırları
 _DASHES = "-–—−"                # tire, uzun tireler ve eksi işareti
 _HEAD = re.compile(r"^\s*(?:soru(?:\s*(?:no|numara|numarası))?\s*[:\.\-–—]?\s*)?(\d+)\s*[\.\)]?(?:\s*soru(?:su)?\b)?", re.I)
-_SEPARATORS = ",-–—:;"
+_SEPARATORS = ",-–—−:;"
 _JUNK = str.maketrans("", "", "*`[]#_")
 
 
@@ -136,13 +136,25 @@ def fix_option(option, text):
     return option
 
 
+def _signed_start(text):
+    """Metin, önüne eksi işareti gelebilecek bir değerle mi başlıyor: rakam, kök, parantez ya da tek harfli değişken ("x", "a/b", "x + 3").
+    İki ya da daha çok harfle başlayan metin sözcüktür ("- Örgütsel Davranış"): önündeki tire ayraçtır."""
+    if not text:
+        return False
+    first = text[0]
+    if first.isdigit() or first in "√(":
+        return True
+    return first.isalpha() and not text[1:2].isalpha()
+
+
 def _answer_text(rest, cut):
-    """Şık sözcüğünden sonraki cevap metni: baştaki ve sondaki ayraçlar atılır. Rakamın hemen önünde (arada boşluk olmadan) duran tire
-    ayraç değil eksi işaretidir ve korunur: "Soru 10, Ceyhan, -39" -> "-39". (26.11.2026, ALES 2023/3: cevabı -39 ve -1/3 olan sorular
-    "39" ve "1/3" diye yazılıp okundu.) "Soru 4 - Denizli - 39" ve "Soru 4-Denizli-39" yazımlarında tire ayraçtır, sayı artı kalır."""
+    """Şık sözcüğünden sonraki cevap metni: baştaki ve sondaki ayraçlar atılır. Değerin hemen önünde (arada boşluk olmadan) duran tire
+    ayraç değil eksi işaretidir ve korunur: "Soru 10, Ceyhan, -39" -> "-39", "Soru 9, Bursa, -x + 3" -> "-x + 3". (26.11.2026, ALES 2023/3:
+    cevabı -39 ve -1/3 olan sorular "39" ve "1/3" diye yazılıp okundu.) Eksi hangi işaretle yazılırsa yazılsın ("-", "–", "−") "-" olarak
+    yazılır. "Soru 4 - Denizli - 39" ve "Soru 4-Denizli-39" yazımlarında tire ayraçtır, sayı artı kalır."""
     tail = rest[cut + 1:]
     text = tail.strip(" \t\r\n" + _SEPARATORS)
-    if not text or not (text[0].isdigit() or text[0] == "√"):
+    if not _signed_start(text):
         return text
     lead = tail[:len(tail) - len(tail.lstrip(" \t\r\n" + _SEPARATORS))]
     if lead[-1:] in tuple(_DASHES):

@@ -180,6 +180,19 @@ def test_eksi_isareti_cevapta_korunur_ve_eksi_diye_okunur():
     assert T.clean_for_speech("Soru 10, Ceyhan, -39") == "Soru 10, Ceyhan, eksi 39"
     assert T.clean_for_speech("Soru 6, Bursa, −7") == "Soru 6, Bursa, eksi 7" and T.clean_for_speech("a = -4") == "a = eksi 4"
     assert T.clean_for_speech("Soru 7, Erzurum, 3-5") == "Soru 7, Erzurum, 3-5" and T.clean_for_speech("2020 - 2021") == "2020 - 2021"
+    # 4.3: eksi yalnız rakamın değil değişkenin, parantezin ve kökün önünde de tanınır; "−" ve "–" ile yazılan eksi de "-" olur
+    assert A.parse("Soru 9, Bursa, -x + 3")["text"] == "-x + 3" and A.parse("Soru 5, Adana, -a/b")["text"] == "-a/b"
+    assert A.parse("Soru 5, Adana, -(x+1)")["text"] == "-(x+1)" and A.parse("Soru 7, Bursa, -2x + 1")["text"] == "-2x + 1"
+    assert A.parse("Soru 10, Ceyhan, −39")["text"] == "-39" and A.parse("Soru 10, Ceyhan −39")["spoken"] == "Soru 10, Ceyhan, -39"
+    assert A.parse("Soru 9, Bursa, −x")["text"] == "-x" and A.parse("Soru 12: Ceyhan: –7")["text"] == "-7"
+    assert A.parse("Soru 6, Denizli, a < -2")["text"] == "a < -2" and A.parse("Soru 4, Adana, (-2, 3)")["text"] == "(-2, 3)"
+    # sözcüğün önündeki tire ayraçtır; şık harfi eksi sayılmaz
+    assert A.parse("Soru 13, Ceyhan, -Örgütsel Davranış")["text"] == "Örgütsel Davranış" and A.parse("Soru 4 -A")["option"] == "A"
+    assert A.parse("Soru 7, Bursa, x-y")["text"] == "x-y" and A.parse("Soru 6, Ceyhan, +, +")["text"] == "+, +"
+    assert T.clean_for_speech("Soru 9, Bursa, -x + 3") == "Soru 9, Bursa, eksi x + 3"
+    assert T.clean_for_speech("Soru 5, Adana, -(x+1)") == "Soru 5, Adana, eksi (x+1)" and T.clean_for_speech("a < -2") == "a < eksi 2"
+    assert T.clean_for_speech("Soru 4, Adana, (-2, 3)") == "Soru 4, Adana, (eksi 2, 3)"
+    assert T.clean_for_speech("Soru 13, Ceyhan, -Örgütsel") == "Soru 13, Ceyhan, -Örgütsel", "sözcüğün önündeki tire eksi diye okunmaz"
 
 
 def test_yuksek_dusunmede_sure_dolunca_siradaki_modeller_olagan_duzeyde_sorulur(settings, monkeypatch):
