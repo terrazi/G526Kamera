@@ -400,6 +400,26 @@ extension SessionViewModel {
             fireAuto(.question(number))
             return
         }
+        // Beklenen soru görülmedi: nedeni (blok bozulması, netlik, yazı yok, soru yarım, kenar kesiği, eğiklik) birkaç bakış üst üste aynıysa
+        // söylenir (kullanıcı kararı 2026-11-30). Tarama başlamaz; soru yeniden beklenir, süreler işlemeye devam eder
+        if let trouble = seen.trouble {
+            if auto.troubleKey == trouble.key { auto.troubleLooks += 1 } else {
+                auto.troubleKey = trouble.key
+                auto.troubleLooks = 1
+            }
+            let sinceLast = auto.troubleSaidAt.map { deps.now().timeIntervalSince($0) }
+            if AutoStart.shouldSayTrouble(sameLooks: auto.troubleLooks, said: auto.troubleSaid, sinceLast: sinceLast) {
+                auto.troubleSaid += 1
+                auto.troubleSaidAt = deps.now()
+                auto.troubleLooks = 0
+                tlog("[otomatik] beklenen soru görülmüyor (\(trouble.key)); nedeni söyleniyor: \(seen.summary)")
+                fireAuto(.trouble(trouble.text))
+                return
+            }
+        } else {
+            auto.troubleKey = nil
+            auto.troubleLooks = 0
+        }
         // Son aşamada "numara okunamadı, yine de başla" yoktur: kamera herhangi bir soru sayfasına bakarken tarama boş yere yinelenmesin, süre dolsun
         guard auto.closingUntil == nil else { return }
         let now = deps.now()
@@ -543,6 +563,18 @@ extension SessionViewModel {
                 offerCamera = true
                 return
             }
+        case .trouble(let text):
+            // Neden söylenir; tarama başlamaz, aynı soru yeniden beklenir (süreler ve "numara okunamadı" sayacı olduğu gibi kalır)
+            guard await speakNotice(text, remember: false) else {
+                offerCamera = true
+                return
+            }
+            guard !Task.isCancelled, phase == .speaking else {
+                offerCamera = true
+                return
+            }
+            beginListening(mode: .cameraChoice)
+            return
         }
         guard !Task.isCancelled, phase == .speaking else {
             offerCamera = true
@@ -563,6 +595,10 @@ extension SessionViewModel {
         auto.openAt = nil
         auto.closingUntil = nil
         auto.closingExpired = false
+        auto.troubleKey = nil
+        auto.troubleLooks = 0
+        auto.troubleSaid = 0
+        auto.troubleSaidAt = nil
     }
 
     /// Gemini taramada soru bulamadı: sayılır. Sınır aşılınca (`AutoStart.emptyScanLimit`) bir sonraki adımda sınav kendiliğinden kapanır (`autoAnnounce`)

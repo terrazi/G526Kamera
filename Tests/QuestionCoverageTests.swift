@@ -529,9 +529,9 @@ final class ScanCoachingTests: XCTestCase {
         XCTAssertFalse(SeriesRhythm.isRough(valid: 18, damaged: 2, blurry: 0, dirty: 3), "Dörtte biri bozuk: olağan")
         XCTAssertFalse(SeriesRhythm.isRough(valid: 2, damaged: 3, blurry: 0, dirty: 2), "Az kare ölçülmüşse hüküm verilmez")
         XCTAssertFalse(SeriesRhythm.isRough(valid: 0, damaged: 0, blurry: 0, dirty: 0))
-        XCTAssertEqual(SeriesRhythm.slowDown, "Görüntü bozuk geliyor; kamerayı daha yavaş kaydırın.")
+        XCTAssertEqual(SeriesRhythm.slowDown, "Görüntüde blok bozulmaları var; kamerayı daha yavaş kaydırın.")
         XCTAssertEqual(SeriesRhythm.roughText(fast: true), SeriesRhythm.slowDown, "Kamera gerçekten hızlı kaydırıldıysa")
-        XCTAssertEqual(SeriesRhythm.roughText(fast: false), "Görüntü bozuk geliyor; kamerayı her yerde bir iki saniye sabit tutun.",
+        XCTAssertEqual(SeriesRhythm.roughText(fast: false), "Görüntüde blok bozulmaları var; kamerayı her yerde bir iki saniye sabit tutun.",
                        "Kamera hızlı değilse sorun hız değildir: görüntü ancak kamera bir yerde durunca toparlanır")
         XCTAssertEqual(LinkLog.unique(["en0 (Wi-Fi)", "en0 (Wi-Fi)", "pdp_ip0 (hücresel)"]), ["en0 (Wi-Fi)", "pdp_ip0 (hücresel)"])
     }

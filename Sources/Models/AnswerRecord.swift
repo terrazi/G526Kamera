@@ -13,6 +13,20 @@ struct AnswerRecord: Identifiable, Equatable {
     var id: Int { return number }
 }
 
+/// Seslendirilecek metnin son düzeltmesi: değerin hemen önündeki eksi işareti "eksi" diye okunur ("-39" → "eksi 39", "-x + 3" → "eksi x + 3").
+/// Telefonun sesi tireyi çoğu zaman hiç okumaz: cevap "-39" iken "39" duyulur. Satır başında ya da boşluk / noktalama / karşılaştırma işaretinden
+/// sonra gelen ve ardında rakam, kök, parantez ya da tek harfli değişken olan tire eksi sayılır; "3-5" gibi aralıklara, "2020 - 2021" gibi ayraç
+/// tirelerine ve sözcüklerin önündeki tireye dokunulmaz. Ekranda ve cevaplar dosyasında işaret "-" olarak kalır.
+enum SpokenText {
+    private static let minus = try? NSRegularExpression(pattern: "(?<![^\\s,;:(=<>])[-−–](?=\\d|√|\\(|\\p{L}(?!\\p{L}))", options: [])
+
+    static func forVoice(_ text: String) -> String {
+        guard let pattern = minus, text.contains(where: { $0 == "-" || $0 == "−" || $0 == "–" }) else { return text }
+        let whole = NSRange(text.startIndex..<text.endIndex, in: text)
+        return pattern.stringByReplacingMatches(in: text, options: [], range: whole, withTemplate: "eksi ")
+    }
+}
+
 /// Gemini cevabının satırını çözer: "[Soru No], [Şık], [Doğru Cevap]" (ayraç virgül, tire ya da iki nokta olabilir; "Soru: 3", "Soru No 3" ve
 /// "5. soru, Denizli" de çözülür)
 enum AnswerParser {
@@ -24,7 +38,37 @@ enum AnswerParser {
         var spoken: String
     }
 
-    private static let separators: Set<Character> = [",", "-", "–", "—", ":", ";"]
+    private static let separators: Set<Character> = [",", "-", "–", "—", "−", ":", ";"]
+    /// Tire, uzun tireler ve eksi işareti (U+2212): cevabın önünde ayraç da olabilir, eksi işareti de (bkz. `answerText`)
+    private static let dashes: Set<Character> = ["-", "–", "—", "−"]
+
+    /// Metin, önüne eksi işareti gelebilecek bir değerle mi başlıyor: rakam, kök, parantez ya da tek harfli değişken ("x", "a/b", "x + 3").
+    /// İki ya da daha çok harfle başlayan metin sözcüktür ("- Örgütsel Davranış"): önündeki tire ayraçtır.
+    static func startsSigned(_ text: String) -> Bool {
+        guard let first = text.first else { return false }
+        if first.isNumber || first == "√" || first == "(" { return true }
+        guard first.isLetter else { return false }
+        let second = text.dropFirst().first
+        return !(second?.isLetter ?? false)
+    }
+
+    /// Şık sözcüğünden sonraki cevap metni: baştaki ve sondaki ayraçlar atılır. Değerin hemen önünde (arada boşluk olmadan) duran tire ayraç değil
+    /// eksi işaretidir ve korunur: "Soru 10, Ceyhan, -39" → "-39", "Soru 9, Bursa, -x + 3" → "-x + 3". (Gerçek sınama 26.11.2026, ALES 2023/3:
+    /// cevabı -39 ve -1/3 olan sorular "39" ve "1/3" diye yazılıp okundu; kullanıcı 30.11.2026: "program eksileri tanımıyor".) Eksi hangi işaretle
+    /// yazılırsa yazılsın ("-", "–", "−") "-" olarak yazılır. "Soru 4 - Denizli - 39" ve "Soru 4-Denizli-39" yazımlarında tire ayraçtır.
+    /// `cut`: şık sözcüğünü bitiren ayracın yeri.
+    static func answerText(_ rest: String, cut: String.Index) -> String {
+        let tail = rest[rest.index(after: cut)...]
+        let body = tail.drop(while: { $0.isWhitespace || separators.contains($0) })
+        let text = String(body).trimmingCharacters(in: CharacterSet(charactersIn: ",-–—−:; ").union(.whitespacesAndNewlines))
+        guard startsSigned(text) else { return text }
+        let lead = tail[tail.startIndex..<body.startIndex]
+        if let last = lead.last, dashes.contains(last) { return "-" + text }                 // ", -39" ya da ",-39"
+        if lead.isEmpty, dashes.contains(rest[cut]), cut > rest.startIndex, rest[rest.index(before: cut)].isWhitespace {
+            return "-" + text                                                                // "Ceyhan -39": tire sözcükten ayrı, değere bitişik
+        }
+        return text
+    }
 
     static func parse(_ raw: String) -> Parsed {
         let line = firstLine(of: cleaned(raw))
@@ -34,13 +78,20 @@ enum AnswerParser {
             number = Int(line[head].filter { $0.isNumber })
             rest = String(line[head.upperBound...])
         }
-        rest = String(rest.drop(while: { $0.isWhitespace || separators.contains($0) }))
+        let trimmedRest = rest.drop(while: { $0.isWhitespace || separators.contains($0) })
+        let lead = rest[rest.startIndex..<trimmedRest.startIndex]
+        rest = String(trimmedRest)
+        // Şıksız sorunun eksi cevabı: "Soru 3, -5" ("Soru 3-5" ve "Soru 3 - 5" yazımlarında tire ayraçtır; şık harfi eksi sayılmaz: "Soru 4 -A")
+        if let number = number, let first = rest.first, first.isNumber, lead.count > 1, let last = lead.last, dashes.contains(last) {
+            let value = "-" + rest.trimmed
+            return Parsed(number: number, option: value, text: "", spoken: "Soru \(number), \(value)")
+        }
 
         var option = rest.trimmed
         var text = ""
         if let cut = rest.firstIndex(where: { separators.contains($0) }) {
             option = String(rest[rest.startIndex..<cut]).trimmed
-            text = String(rest[rest.index(after: cut)...]).trimmingCharacters(in: CharacterSet(charactersIn: ",-–—:; ").union(.whitespacesAndNewlines))
+            text = answerText(rest, cut: cut)
         }
 
         var spoken = line

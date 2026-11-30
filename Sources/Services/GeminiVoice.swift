@@ -104,7 +104,7 @@ final class GeminiVoice: SpeechSynthesizing {
             throw GeminiError("Gemini sesi az önce çalışmadı; bir süre telefonun sesi kullanılıyor.", .error)
         }
         cancelled = false
-        let body = try GeminiVoice.requestBody(text: text)
+        let body = try GeminiVoice.requestBody(text: SpokenText.forVoice(text))
         var lastError = GeminiError("Gemini sesi üretilemedi.", .error)
         let started = now()
         var attempts = 0

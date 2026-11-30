@@ -93,6 +93,8 @@ struct TextScore: Equatable {
     var pieces: [QuestionPiece] = []
     /// Soru parçaları çıkarıldı mı (güçlü okuma): çıkarıldıysa "karede görülen sorular" sıkı kuralla sayılır (bkz. `shownNumbers`)
     var piecesRead = false
+    /// Satırların ortanca eğimi (derece; artı = sağa doğru yükseliyor). Ölçülemediyse nil (bkz. `TextTilt`)
+    var tilt: Double?
 
     /// Karede görülen soru numaraları. Güçlü okumada yalnız sıkı kuralla görülenler (satır başında numara + kök + altında en az iki şık): metnin
     /// içindeki "7. yüzyıl", "43-46" gibi sayılar soru sayılmaz (kullanıcı 2026-11-19: koç taranmayan soruları söylüyordu). Hızlı okumada parça
@@ -182,6 +184,9 @@ struct PageQuality: Equatable {
     /// Geçerli karelerden yarı bozuk (belirgin bloklaşmış) olanlar (bkz. `SeriesSelection.dirtyBlockiness`)
     var dirty = 0
     var numbers: [Int: Int] = [:]
+    /// Karelerin sorunları, tek tek sayılmış (bkz. `ShotIssue`): kusurlar geçersiz karelerden, kadraj ipuçları geçerli karelerden gelir.
+    /// `blurry` okunamayan karelerin toplamıdır (hareket, netlik, parlama, yazı yok…); hangisi olduğu buradan okunur
+    var issues: [ShotIssue: Int] = [:]
 }
 
 /// Vision ile bir karedeki yazıyı okur. Hata verirse (ör. simülatörde model yok) nil döner; seçici o zaman yalnız netliğe bakar.
@@ -200,19 +205,36 @@ enum SeriesTextReader {
         }
         var lines: [(text: String, confidence: Float)] = []
         var boxed: [(text: String, box: CGRect)] = []
+        var slopes: [(angle: Double, width: Double)] = []
+        let aspect = SeriesTextReader.aspect(of: pixelBuffer, orientation: orientation)
         for case let observation as VNRecognizedTextObservation in (request.results ?? []) {
             if let top = observation.topCandidates(1).first {
                 lines.append((text: top.string, confidence: top.confidence))
-                if top.confidence >= TextScore.minConfidence { boxed.append((text: top.string, box: observation.boundingBox)) }
+                if top.confidence >= TextScore.minConfidence {
+                    boxed.append((text: top.string, box: observation.boundingBox))
+                    slopes.append((angle: TextTilt.angle(topLeft: observation.topLeft, topRight: observation.topRight, aspect: aspect),
+                                   width: Double(observation.boundingBox.width)))
+                }
             }
         }
         var score = TextScore.make(lines: lines)
+        score.tilt = TextTilt.median(slopes)
         // Soru bütünlüğü yalnız güçlü okumada çıkarılır: hızlı kip numaraları ve şık harflerini sık kaçırır, "şık görülmedi" hükmü yanlış çıkar
         if accurate {
             score.pieces = QuestionSpotter.pieces(boxed)
             score.piecesRead = true
         }
         return score
+    }
+}
+
+extension SeriesTextReader {
+    /// Çevrilmiş (dik) görüntünün en / boy oranı: satır eğimi ölçülürken yatay ve dikey birimler eşitlenir
+    static func aspect(of pixelBuffer: CVPixelBuffer, orientation: ImageOrientation) -> Double {
+        let width = Double(CVPixelBufferGetWidth(pixelBuffer))
+        let height = Double(CVPixelBufferGetHeight(pixelBuffer))
+        guard width > 0, height > 0 else { return 1 }
+        return orientation.isQuarterTurn ? height / width : width / height
     }
 }
 
@@ -629,6 +651,8 @@ final class SeriesCollector {
     typealias Renderer = (CVPixelBuffer) -> (data: Data, width: Int, height: Int)?
     /// Ritim: karedeki satırlardan soru bütünlüğünü okur (bkz. `ViewLinesReader`); nil dönerse ya da verilmezse kare bu yüzden elenmez
     typealias Coverage = (CVPixelBuffer) -> ViewLines?
+    /// Karenin kadraj ölçüsü (piksel ölçüsü: yazı nerede, net mi, parlama var mı; bkz. `GuidanceAdvisor`). Ritimde her kazanan kare için bir kez çağrılır
+    typealias Advisor = (CVPixelBuffer) -> GuidanceDecision?
 
     struct Frame {
         let buffer: CVPixelBuffer
@@ -712,7 +736,11 @@ final class SeriesCollector {
     /// Son karenin geldiği an (görüntü kesildi mi diye bakılır)
     private var lastOfferTime: TimeInterval?
     /// Ritim: değerlendirilen her kazanan karenin zamanı, hükmü (nil = geçerli) ve karede okunan soru numaraları (sayfa denetimi için)
-    private var verdicts: [(time: TimeInterval, problem: SlotProblem?, numbers: Set<Int>, dirty: Bool)] = []
+    private var verdicts: [(time: TimeInterval, problem: SlotProblem?, numbers: Set<Int>, dirty: Bool, issue: ShotIssue?)] = []
+    /// Çekimin bütününde karelerin sorunları (teşhis için; bkz. `CaptureDiagnosis.issues`) ve hükmü verilen kare sayısı
+    private var issueCounts: [ShotIssue: Int] = [:]
+    private var judgedFrames = 0
+    private var judgedValid = 0
     /// Ardışık karelerin imza farkları (durgunluk eşiğini cihaz günlüğünden ayarlayabilmek için; en çok `maxDiffSamples` ölçüm)
     private var signatureDiffs: [Double] = []
     private static let maxDiffSamples = 4000
@@ -735,12 +763,13 @@ final class SeriesCollector {
     private let reader: Reader
     private let renderer: Renderer
     private let coverage: Coverage?
+    private let advisor: Advisor?
     private let log: (String) -> Void
     private let maxPending: Int
     private let minPages: Int
 
     init(start: TimeInterval, maxPending: Int = SeriesSelection.maxPending, minPages: Int = SeriesSelection.minPages, rhythm: SeriesRhythm? = nil, clock: RhythmClock? = nil,
-         reader: @escaping Reader, renderer: @escaping Renderer, coverage: Coverage? = nil, thin: Bool = true,
+         reader: @escaping Reader, renderer: @escaping Renderer, coverage: Coverage? = nil, advisor: Advisor? = nil, thin: Bool = true,
          log: @escaping (String) -> Void = { _ in }) {
         self.start = start
         // Ritimde her dilimin kazananı gerekir: yazı tanıma yetişemese de dilim atlanmaz (dilimler 4 sn arayla kapanır, kuyruk birikmez)
@@ -752,6 +781,7 @@ final class SeriesCollector {
         self.reader = reader
         self.renderer = renderer
         self.coverage = coverage
+        self.advisor = advisor
         self.log = log
         pool.keepAll = clock != nil
         pool.thinFrames = thin
@@ -832,6 +862,7 @@ final class SeriesCollector {
             case .damaged?: result.damaged += 1
             default: result.blurry += 1
             }
+            if let issue = v.issue { result.issues[issue, default: 0] += 1 }
         }
         return result
     }
@@ -889,6 +920,13 @@ final class SeriesCollector {
             if let part = part, part.isShot, !damaged, frame.still || readable { lines = coverage?(frame.buffer) }
             problem = SlotCheck.problem(damaged: damaged, still: frame.still, part: part, lines: lines, chars: text?.chars)
         }
+        // Karenin sorunu adıyla (kullanıcı kararı 2026-11-30): blok bozulması mı, hareket mi, netlik mi, kadraj mı? Bozuk karede kadraj ölçülmez
+        var issue: ShotIssue?
+        if clock != nil, frame.slot != nil {
+            let decision = damaged ? nil : advisor?(frame.buffer)
+            issue = ShotIssue.judge(damaged: damaged, unreadable: problem != nil && problem != .damaged, still: frame.still,
+                                    advice: decision, tilt: text?.tilt)
+        }
         lock.lock()
         switch problem {
         case .blurry?: stats.blurryWindows += 1
@@ -898,7 +936,10 @@ final class SeriesCollector {
         }
         if clock != nil, frame.slot != nil {
             verdicts.append((time: frame.time, problem: problem, numbers: problem == nil ? (text?.shownNumbers ?? []) : [],
-                             dirty: !damaged && frame.blockiness >= SeriesSelection.dirtyBlockiness))
+                             dirty: !damaged && frame.blockiness >= SeriesSelection.dirtyBlockiness, issue: issue))
+            judgedFrames += 1
+            if problem == nil { judgedValid += 1 }
+            if let issue = issue { issueCounts[issue, default: 0] += 1 }
         }
         // Soru bütünlüğü yalnız geçerli karelerden çıkarılır (bozuk karenin karışık yazısı parçaları bozar)
         if !damaged, problem == nil, let found = text?.pieces, !found.isEmpty { questionPieces.append(found) }
@@ -939,7 +980,8 @@ final class SeriesCollector {
         let verdict = damaged ? "BOZUK kare (bloklaşmış), yalnız sağlam kare yetmezse alınır"
             : (problem.map { "GEÇERSİZ kare (\($0.note)), yalnız geçerli kare yetmezse alınır" } ?? (item.isUseful ? "alındı" : "zayıf aday (okunamadı)"))
         let place = frame.slot.flatMap { SeriesRhythm.slot(index: $0) }.map { "\(SeriesRhythm.label(page: $0.page, part: $0.part, sub: frame.sub)): " } ?? ""
-        log("[seri] \(place)\(stamp(frame.time)): \(wasMerged ? "aynı görünüm, en iyisi kaldı" : verdict) (net \(sharp), blok \(String(format: "%.2f", frame.blockiness)), durgun \(String(format: "%.1f", frame.stillFor)) sn, \(text.map { $0.summary } ?? "yazı tanıma yok"))")
+        let issueNote = issue.map { "sorun: \($0.name), " } ?? ""
+        log("[seri] \(place)\(stamp(frame.time)): \(wasMerged ? "aynı görünüm, en iyisi kaldı" : verdict) (\(issueNote)net \(sharp), blok \(String(format: "%.2f", frame.blockiness)), durgun \(String(format: "%.1f", frame.stillFor)) sn, \(text.map { $0.summary } ?? "yazı tanıma yok"))")
         finishOne()
     }
 
@@ -969,9 +1011,12 @@ final class SeriesCollector {
         result.thinnedBlurry = thinning.blurry
         let seen = numbers.sorted()
         // Yazı tanıma hiç çalışmadıysa (read == 0) teşhis konmaz: pencere sayısı 0 kalır
-        let diagnosis = CaptureDiagnosis(windows: result.read, readableWindows: result.readable,
+        var diagnosis = CaptureDiagnosis(windows: result.read, readableWindows: result.readable,
                                          medianSharpness: CaptureDiagnosis.median(sharpnesses), questionNumbers: seen,
                                          damagedWindows: result.damagedWindows)
+        diagnosis.issues = issueCounts
+        diagnosis.judgedFrames = judgedFrames
+        diagnosis.validFrames = judgedValid
         var outcome = Outcome(items: chosen, readable: chosen.filter { $0.isUseful }.count, stats: result, questionNumbers: seen, diagnosis: diagnosis)
         outcome.coverage = QuestionCoverage.make(questionPieces)
         outcome.motionNote = SeriesCollector.diffNote(signatureDiffs)

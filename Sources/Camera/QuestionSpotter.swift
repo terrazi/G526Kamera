@@ -14,6 +14,23 @@ struct QuestionSight: Equatable {
     var looksLikeQuestion = false
     /// Okunan harf ve rakam sayısı
     var chars = 0
+    /// Karede tam bir soru yokken görülen yarım soru: başı var şıkları yok ya da şıkları var başı yok (bkz. `QuestionCut`)
+    var cut: QuestionCut?
+    /// Karenin sorunu (blok bozulması, netlik, yazı yok, kenar kesiği, eğiklik…; bkz. `ShotIssue`): bakışı yapan doldurur
+    var issue: ShotIssue?
+
+    /// Beklenen soru görülmediyse kullanıcıya söylenecek neden ve ne yapılacağı (kullanıcı kararı 2026-11-30); söylenecek bir şey yoksa nil.
+    /// Önce kareyi kullanılmaz kılan kusur (bozulma, netlik, yazı yok), sonra yarım görünen soru (yukarı / aşağı), en son yan kenar kesiği ve eğiklik.
+    /// `key`: aynı nedenin art arda görüldüğünü anlamak için. "Kadrajda yazı yok" ve hareket bulanıklığı SÖYLENMEZ: kullanıcı henüz sayfayı göstermiyor
+    /// ya da kamerayı yerine götürüyordur; yalnız kadrajda sayfa varken ve bir şey ters gidiyorken konuşulur.
+    var trouble: (key: String, text: String)? {
+        guard frames > 0 else { return nil }
+        if issue == .noText || issue == .motion { return nil }
+        if let issue = issue, issue.isFault { return (issue.rawValue, issue.sentence()) }
+        if let cut = cut { return (cut.rawValue, cut.sentence) }
+        if let issue = issue { return (issue.rawValue, issue.sentence()) }
+        return nil
+    }
 
     /// Beklenen soru görünüyor mu; görünüyorsa numarası. `orLater`: sonraki taramalarda beklenen numara ya da daha ilerisi yeter
     /// (cevaplanmış eski sayfa yeniden taranmasın diye daha küçük numaralar sayılmaz).
@@ -27,6 +44,26 @@ struct QuestionSight: Equatable {
     var summary: String {
         let list = numbers.sorted().map { String($0) }.joined(separator: ",")
         return "\(frames) kare, \(chars) harf" + (list.isEmpty ? "" : ", soru \(list)") + (looksLikeQuestion ? ", soru yapısı var" : "")
+    }
+}
+
+/// Karede tam bir soru yok ama yarım bir soru var (kullanıcı kararı 2026-11-30: "sorular kadraja girmiyor mu; yukarı aşağı kaydırılarak nasıl kadraja
+/// alınabilir, anlatabilmeli"). Tarama sürerken dikey kesik sorun değildir (kamera sayfayı aşağı doğru gezer); yalnız tarama başlamadan, beklenen soru
+/// aranırken söylenir.
+enum QuestionCut: String, Equatable {
+    /// Sorunun başı (numara ve soru metni) görünüyor, şıkları kadrajın altında kalmış
+    case optionsBelow
+    /// Şıklar görünüyor, sorunun başı kadrajın üstünde kalmış
+    case headAbove
+    /// İkisi birden: üstteki sorunun şıkları ve alttaki sorunun başı görünüyor
+    case between
+
+    var sentence: String {
+        switch self {
+        case .optionsBelow: return "Sorunun başı görünüyor ama şıkları kadrajın altında kalıyor. Kamerayı biraz aşağı kaydırın ya da sayfadan uzaklaştırın."
+        case .headAbove: return "Şıklar görünüyor ama sorunun başı kadrajın üstünde kalıyor. Kamerayı biraz yukarı kaydırın ya da sayfadan uzaklaştırın."
+        case .between: return "Kamera iki sorunun arasında: üstteki sorunun şıkları ve alttaki sorunun başı görünüyor. Bir soruyu numarasıyla ve şıklarıyla kadraja alın."
+        }
     }
 }
 
@@ -110,12 +147,18 @@ enum QuestionSpotter {
         let left = rows.filter { $0.midX < 0.45 }
         let right = rows.filter { $0.midX > 0.55 }
         let columns: [[Row]] = (left.count >= 3 && right.count >= 3) ? [left, right] : [rows]
+        // Yarım soru (bkz. `QuestionCut`): sütunun son sorusunun başı var şıkları yok / ilk numaradan önce (ya da hiç numara yokken) şıklar var
+        var headOnly = false
+        var orphanOptions = false
         for column in columns {
             let ordered = column.sorted { $0.top < $1.top }
             var starts: [(index: Int, number: Int, rest: Int)] = []
             for (index, row) in ordered.enumerated() {
                 if let found = numbered(row.text) { starts.append((index: index, number: found.number, rest: found.rest)) }
             }
+            var before = Set<Character>()
+            for row in ordered.prefix(starts.first?.index ?? ordered.count) { before.formUnion(optionLetters(row.text)) }
+            if before.count >= minOptions { orphanOptions = true }
             for (k, start) in starts.enumerated() {
                 let end = k + 1 < starts.count ? starts[k + 1].index : ordered.count
                 // Numara satırının içindeki şıklar da sayılır (çok kısa soru tek satırda olabilir); satır başı numara olduğu için yalnız "X)" biçimine bakılır
@@ -133,10 +176,17 @@ enum QuestionSpotter {
                     }
                     index += 1
                 }
-                if options.count >= minOptions && body >= minBodyLetters { sight.numbers.insert(start.number) }
+                if options.count >= minOptions && body >= minBodyLetters {
+                    sight.numbers.insert(start.number)
+                } else if k == starts.count - 1 && body >= minBodyLetters && options.isEmpty {
+                    headOnly = true
+                }
             }
         }
         sight.looksLikeQuestion = sight.chars >= minChars && allOptions.count >= minOptions
+        if sight.numbers.isEmpty {
+            if headOnly && orphanOptions { sight.cut = .between } else if headOnly { sight.cut = .optionsBelow } else if orphanOptions { sight.cut = .headAbove }
+        }
         return sight
     }
 }
@@ -144,6 +194,11 @@ enum QuestionSpotter {
 /// Canlı kareyi Apple'ın güçlü yazı okuma kipiyle okur ve satırları kutularıyla verir (soru numaraları hızlı kipte çoğu karede okunmuyor)
 enum QuestionSpotReader {
     static func read(_ pixelBuffer: CVPixelBuffer, orientation: ImageOrientation) -> [(text: String, box: CGRect)]? {
+        return readWithTilt(pixelBuffer, orientation: orientation)?.lines
+    }
+
+    /// Satırlar ve satırların ortanca eğimi (derece; ölçülemediyse nil; bkz. `TextTilt`)
+    static func readWithTilt(_ pixelBuffer: CVPixelBuffer, orientation: ImageOrientation) -> (lines: [(text: String, box: CGRect)], tilt: Double?)? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
@@ -155,12 +210,16 @@ enum QuestionSpotReader {
             return nil
         }
         var lines: [(text: String, box: CGRect)] = []
+        var slopes: [(angle: Double, width: Double)] = []
+        let aspect = SeriesTextReader.aspect(of: pixelBuffer, orientation: orientation)
         for case let observation as VNRecognizedTextObservation in (request.results ?? []) {
             if let best = observation.topCandidates(1).first, best.confidence >= TextScore.minConfidence {
                 lines.append((text: best.string, box: observation.boundingBox))
+                slopes.append((angle: TextTilt.angle(topLeft: observation.topLeft, topRight: observation.topRight, aspect: aspect),
+                               width: Double(observation.boundingBox.width)))
             }
         }
-        return lines
+        return (lines: lines, tilt: TextTilt.median(slopes))
     }
 }
 

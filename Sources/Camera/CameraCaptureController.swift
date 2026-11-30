@@ -956,12 +956,32 @@ final class CameraCaptureController: ObservableObject, CameraCapturing {
         try? await Task.sleep(nanoseconds: 700_000_000)
         guard holdingLive, !shooting else { return nil }
         let fresh = pipeline.store.frames(from: from, to: ProcessInfo.processInfo.systemUptime + 1)
-        guard let best = fresh.max(by: { $0.sharpness < $1.sharpness }) else { return QuestionSight() }
+        // Bozuk (bloklaşmış) kare yapay olarak "çok net" ölçülür: sağlam kare varken seçilmez (bkz. `StoredFrame.pickScore`)
+        guard let best = fresh.max(by: { $0.pickScore < $1.pickScore }) else { return QuestionSight() }
         let orientation = settings.imageOrientation
         let buffer = best.buffer
-        let lines = await Task.detached(priority: .userInitiated) { QuestionSpotReader.read(buffer, orientation: orientation) }.value
-        var sight = QuestionSpotter.sight(lines ?? [])
+        let damaged = best.damaged
+        let setup = coachGuidanceConfig()
+        let config: GuidanceConfig = setup.config
+        let sharpFloor: Double = setup.sharpFloor
+        // Kamera bakış boyunca durgun muydu (okunamayan görüntünün nedeni hareket mi, netlik mi)
+        var still = true
+        for (a, b) in zip(fresh, fresh.dropFirst()) where FrameAnalysis.difference(a.signature, b.signature) > FramePipeline.stillDiff { still = false }
+        let read = await Task.detached(priority: .userInitiated) { () -> (lines: [(text: String, box: CGRect)], tilt: Double?, advice: GuidanceDecision?)? in
+            guard let found = QuestionSpotReader.readWithTilt(buffer, orientation: orientation) else { return nil }
+            var advice: GuidanceDecision?
+            if !damaged, let metrics = GuidanceAnalyzer.analyze(buffer, orientation: orientation) {
+                advice = GuidanceAdvisor.decide(metrics, config: config, sharpFloor: sharpFloor)
+            }
+            return (lines: found.lines, tilt: found.tilt, advice: advice)
+        }.value
+        var sight = QuestionSpotter.sight(read?.lines ?? [])
         sight.frames = fresh.count
+        // Soru görülmediyse neden görülmediği söylenebilsin diye karenin sorunu da çıkarılır (kullanıcı kararı 2026-11-30; bkz. `QuestionSight.trouble`)
+        if read != nil || damaged {
+            sight.issue = ShotIssue.judge(damaged: damaged, unreadable: sight.chars < QuestionSpotter.minChars, still: still,
+                                          advice: read?.advice, tilt: read?.tilt)
+        }
         return sight
     }
 
@@ -1032,6 +1052,22 @@ final class CameraCaptureController: ObservableObject, CameraCapturing {
         // Güçlü okuma ve hareket takibi yalnız serbest taramada (ritim) çalışır; ayarlardan kapatılabilir
         let pace = ReadPace(enabled: rhythm != nil && settings.accurateReading)
         let tracker: MotionTracker? = (rhythm != nil && settings.motionTracking) ? MotionTracker() : nil
+        // Kadraj ölçüsü (yazı nerede, net mi, parlama var mı): karenin sorunu adıyla söylenebilsin diye serbest taramada her kazanan kare için bir kez
+        // ölçülür (kullanıcı kararı 2026-11-30; bkz. `ShotIssue`). Yazı kullanıcının tuttuğu yönden başka bir yönde okunduysa "sola / sağa" yanıltır:
+        // o karede yan kenar kesiği sayılmaz
+        let advisorSetup = coachGuidanceConfig()
+        let advisorConfig: GuidanceConfig = advisorSetup.config
+        let advisorSharpFloor: Double = advisorSetup.sharpFloor
+        var advisor: SeriesCollector.Advisor?
+        if rhythm != nil {
+            advisor = { (buffer: CVPixelBuffer) -> GuidanceDecision? in
+                let orientation = finder.orientation(for: buffer, fallback: baseOrientation)
+                guard let metrics = GuidanceAnalyzer.analyze(buffer, orientation: orientation) else { return nil }
+                var decision = GuidanceAdvisor.decide(metrics, config: advisorConfig, sharpFloor: advisorSharpFloor)
+                if orientation != baseOrientation, decision.advice.isHorizontal { decision.advice = .ok }
+                return decision
+            }
+        }
         let collector = SeriesCollector(
             start: t0,
             clock: clock,
@@ -1053,6 +1089,7 @@ final class CameraCaptureController: ObservableObject, CameraCapturing {
                 guard let rendered = Enhancer.render(buffers: [buffer], options: rendering) else { return nil }
                 return (data: rendered.data, width: rendered.width, height: rendered.height)
             },
+            advisor: advisor,
             thin: settings.thinFrames,
             log: { tlog($0) })
         let rawBefore = pipeline.framesSeen
@@ -1132,7 +1169,7 @@ final class CameraCaptureController: ObservableObject, CameraCapturing {
                         motion = tracker.summary(from: t0 + Double(reviewFrom), to: t0 + Double(second))
                     }
                     let bad = framesBad
-                    tlog("[kamera] sayfa denetimi: \(page). sayfa (\(reviewFrom)–\(second). sn): geçerli \(q.valid), bozuk \(q.damaged), bulanık \(q.blurry); görülen sorular: \(seen.map { String($0) }.joined(separator: ",")) → \(bad ? "KÖTÜ" : "yeterli")")
+                    tlog("[kamera] sayfa denetimi: \(page). sayfa (\(reviewFrom)–\(second). sn): geçerli \(q.valid), bozuk \(q.damaged), okunamayan \(q.blurry); sorunlar: \(ShotIssue.logText(q.issues)); görülen sorular: \(seen.map { String($0) }.joined(separator: ",")) → \(bad ? "KÖTÜ" : "yeterli")")
                     if let motion = motion { tlog("[kamera] hareket takibi: \(motion.logText); atlanan kare \(tracker?.skipped ?? 0)\(motion.isFast ? "; HIZLI" : "")\(motion.barelyMoved ? "; AZ KAYDIRILDI" : "")") }
                     reviewFrom = second
                     if bad, !redone.contains(page) {
@@ -1140,11 +1177,15 @@ final class CameraCaptureController: ObservableObject, CameraCapturing {
                         clock.redo(seconds: Double(SeriesRhythm.reviewSeconds))
                         total = clock.totalSeconds
                         tlog("[kamera] sayfa denetimi: \(page). sayfa yeniden taranacak; oturum \(total) sn'ye uzadı")
-                        sayRhythm(SeriesRhythm.reviewText(page: page, damaged: q.damaged, blurry: q.blurry, fast: motion?.isFast ?? false))
+                        sayRhythm(SeriesRhythm.reviewText(page: page, quality: q, fast: motion?.isFast ?? false))
                         reviewed = true
                     } else if second < total {
                         // Sayfa işe yaradı (ya da ikinci taramada da zayıf kaldı): kullanıcı sıradaki sayfaya yönlendirilir; süre anonsunun yerine geçer
-                        var text = SeriesRhythm.nextPageText(page: page, good: !bad, seen: SeriesRhythm.mainRun(seen), barelyMoved: motion?.barelyMoved ?? false)
+                        // Sayfa okundu ama kadraj düzeltilebilir (yazı bir kenarda kesiliyor, sayfa eğik): sıradaki sayfa için söylenir
+                        let framing = bad ? nil : ShotIssue.mainHint(q.issues, valid: q.valid)
+                        if let framing = framing { tlog("[kamera] kadraj uyarısı: \(page). sayfada geçerli \(q.valid) karenin \(q.issues[framing] ?? 0) tanesinde \(framing.name)") }
+                        var text = SeriesRhythm.nextPageText(page: page, good: !bad, seen: SeriesRhythm.mainRun(seen), barelyMoved: motion?.barelyMoved ?? false,
+                                                             hint: framing, fault: bad ? ShotIssue.mainFaults(q.issues)?.first : nil)
                         // Sayfa işe yaradı ama karelerinin yarısı bozuk / yarı bozuk geldi: sıradaki sayfa için ne yapılacağı söylenir
                         if SeriesRhythm.isRough(valid: q.valid, damaged: q.damaged, blurry: q.blurry, dirty: q.dirty), second - slowDownAt >= SeriesRhythm.slowDownEvery {
                             slowDownAt = second

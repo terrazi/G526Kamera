@@ -27,6 +27,13 @@ struct CaptureDiagnosis: Equatable {
     var questionNumbers: [Int] = []
     /// En iyi karesi bile bozuk (bloklaşmış) çıkan pencere sayısı; bu pencereler PDF'te yer almaz (rapor için)
     var damagedWindows = 0
+    /// Serbest taramada karelerin sorunları, tek tek sayılmış (bkz. `ShotIssue`); hükmü verilen ve geçerli bulunan kare sayısı. Klasik seçimde boş
+    var issues: [ShotIssue: Int] = [:]
+    var judgedFrames = 0
+    var validFrames = 0
+
+    /// Hükmü verilen karelerin en az bu oranı kusurluysa, yazı yeterince okunmuş olsa da kusur çekim sonunda söylenir
+    static let faultyShare = 0.5
 
     /// Ortanca netlik bunun altındaysa görüntü bulanık sayılır
     static let blurrySharpness = 60.0
@@ -95,15 +102,30 @@ struct CaptureDiagnosis: Equatable {
         }
     }
 
-    /// Kullanıcıya söylenecek tek bakışlık uyarı; sorun yoksa boş
+    /// Karelerdeki asıl kusur, söylenmeye değerse: yazı okunamadıysa her zaman; okunduysa karelerin en az yarısı kusurluysa
+    var mainFault: (first: ShotIssue, second: ShotIssue?)? {
+        guard let main = ShotIssue.mainFaults(issues) else { return nil }
+        if hint != .good { return main }
+        let faulty = issues.filter { $0.key.isFault }.reduce(0) { $0 + $1.value }
+        return judgedFrames > 0 && Double(faulty) >= Double(judgedFrames) * CaptureDiagnosis.faultyShare ? main : nil
+    }
+
+    /// Kullanıcıya söylenecek tek bakışlık uyarı; sorun yoksa boş. Serbest taramada sorun ADIYLA söylenir (kullanıcı kararı 2026-11-30: blok bozulması,
+    /// netlik ve kadraj aynı cümlede karışmasın); kareler tek tek değerlendirilmediyse (klasik seçim) eski genel cümleler kullanılır.
     var spoken: String {
         var parts: [String] = []
-        switch hint {
-        case .good: break
-        case .blurry: parts.append(CaptureSay.blurry)
-        case .noText: parts.append(CaptureSay.noText)
-        case .mostlyUnreadable: parts.append(CaptureSay.mostlyUnreadable)
+        if let main = mainFault {
+            parts.append(ShotIssue.faultText(main.first, second: main.second))
+        } else {
+            switch hint {
+            case .good: break
+            case .blurry: parts.append(CaptureSay.blurry)
+            case .noText: parts.append(CaptureSay.noText)
+            case .mostlyUnreadable: parts.append(CaptureSay.mostlyUnreadable)
+            }
         }
+        // Yazı okundu ama kadraj düzeltilebilir (yazı bir kenarda kesiliyor, sayfa eğik): bir sonraki çekim için söylenir
+        if parts.isEmpty, let framing = ShotIssue.mainHint(issues, valid: validFrames) { parts.append(framing.sentence()) }
         // Görülen numaraların arasındaki boşluk SÖYLENMEZ (yalnız deneme raporuna yazılır): yazı tanımanın okuduğu numaralar serbest taramada güvenilir
         // değildir, "Soru N görünmedi" çoğu kez yanlış çıkıyordu
         return parts.joined(separator: " ")
@@ -117,6 +139,7 @@ struct CaptureDiagnosis: Equatable {
         lines.append("Yazı tanımadan geçen pencere: \(windows); yazısı okunan: \(readableWindows) (%\(Int((readableRatio * 100).rounded())))")
         lines.append("Netlik (ortanca): \(Int(medianSharpness.rounded())); bulanık eşiği: \(Int(CaptureDiagnosis.blurrySharpness))")
         lines.append("Bozuk (bloklaşmış) pencere: \(damagedWindows); bu pencereler PDF'e yalnız sağlam kare yetmezse girer")
+        if judgedFrames > 0 { lines.append("Karelerin sorunları (\(judgedFrames) karenin \(validFrames) tanesi geçerli): " + ShotIssue.logText(issues)) }
         lines.append("PDF'e giren kare: \(selected) (yazısı okunan: \(readable))")
         lines.append("Görülen soru numaraları: " + (questionNumbers.isEmpty ? "yok" : questionNumbers.map { String($0) }.joined(separator: ", ")))
         let missing = missingNumbers

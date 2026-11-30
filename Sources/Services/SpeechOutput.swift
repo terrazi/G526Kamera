@@ -175,7 +175,7 @@ final class SpeechRenderer: SpeechSynthesizing {
     /// `base`: uzantısız hedef yol. Dönen değer gerçekten yazılan dosyadır (.m4a ya da .caf).
     func render(_ text: String, voice: AVSpeechSynthesisVoice?, to base: URL) async throws -> URL {
         let sink = RenderSink(base: base)
-        let utterance = AVSpeechUtterance(string: text)
+        let utterance = AVSpeechUtterance(string: SpokenText.forVoice(text))
         utterance.voice = voice
         delegate.attach(sink, to: utterance)
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
@@ -260,7 +260,7 @@ final class LiveSynth: NSObject, AVSpeechSynthesizerDelegate {
 
     func speak(_ text: String, voice: AVSpeechSynthesisVoice?) async -> Bool {
         stop()
-        let utterance = AVSpeechUtterance(string: text)
+        let utterance = AVSpeechUtterance(string: SpokenText.forVoice(text))
         utterance.voice = voice
         return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             current = utterance

@@ -142,6 +142,8 @@ enum AutoStart {
         case gap
         /// Son aşama: eksik sorular için verilen süre doldu (tarama başlamaz; bölüm / sınav tamamlanır)
         case windowOver
+        /// Beklenen soru görülmüyor ve nedeni belli (blok bozulması, netlik, kadraj…): neden söylenir, tarama başlamaz, soru yeniden beklenir
+        case trouble(String)
 
         var logName: String {
             switch self {
@@ -151,6 +153,7 @@ enum AutoStart {
             case .unreadable: return "soru görünüyor ama numarası okunamadı"
             case .gap: return "taramalar arası boşluk doldu"
             case .windowOver: return "eksik sorular için verilen süre doldu"
+            case .trouble: return "beklenen soru görülmüyor, nedeni söyleniyor"
             }
         }
     }
@@ -212,5 +215,26 @@ enum AutoStart {
         var reminded: [Int] = []
         /// Gönderilen taramadan ÖNCE eksik olan sorular: cevapları bu taramada gelirse "tamamlandı" denir
         var missingBefore: [Int] = []
+        /// Beklenen soru görülmezken görülen neden (bkz. `QuestionSight.trouble`), art arda kaç bakışta görüldüğü, bu beklemede kaç kez ve en son ne
+        /// zaman söylendiği
+        var troubleKey: String?
+        var troubleLooks = 0
+        var troubleSaid = 0
+        var troubleSaidAt: Date?
+    }
+
+    // MARK: Beklenen soru görülmüyorsa nedeni (kullanıcı kararı 2026-11-30)
+
+    /// Aynı neden art arda bu kadar bakışta görülürse söylenir (tek bakışlık geçici durumlar söylenmez)
+    static let troubleLooks = 3
+    /// İki söyleyiş arasında en az bu kadar süre geçer
+    static let troubleEvery: TimeInterval = 20
+    /// Bir beklemede en çok bu kadar kez söylenir
+    static let troubleLimit = 3
+
+    static func shouldSayTrouble(sameLooks: Int, said: Int, sinceLast: TimeInterval?) -> Bool {
+        guard sameLooks >= troubleLooks, said < troubleLimit else { return false }
+        if let since = sinceLast { return since >= troubleEvery }
+        return true
     }
 }

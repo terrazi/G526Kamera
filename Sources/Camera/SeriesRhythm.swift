@@ -73,11 +73,11 @@ struct SeriesRhythm: Equatable {
     static let minRoughFrames = 8
     /// Uyarı en çok bu kadar saniyede bir söylenir (art arda gelen her süre anonsuna eklenmez)
     static let slowDownEvery = 20
-    static let slowDown = "Görüntü bozuk geliyor; kamerayı daha yavaş kaydırın."
+    static let slowDown = "Görüntüde blok bozulmaları var; kamerayı daha yavaş kaydırın."
     /// Kamera hızlı değilken görüntü bozuksa söylenir. Gerçek günlük 2026-11-19 13:00: hareket takibine göre kamera hızlı değildi (hızlı pay %0–8) ama
     /// karelerin yarısı bozuktu; görüntü, kamera aynı yerde 1–2 sn kalınca netleşiyordu (netlik 700 → 2400): kamera düşük bit hızında yayın yapıyor,
     /// görüntü ancak sahne sabit kalınca toparlanıyor
-    static let holdStill = "Görüntü bozuk geliyor; kamerayı her yerde bir iki saniye sabit tutun."
+    static let holdStill = "Görüntüde blok bozulmaları var; kamerayı her yerde bir iki saniye sabit tutun."
 
     /// Görüntü bozuk gelince söylenecek uyarı: kamera hızlı kaydırıldıysa "daha yavaş", değilse "sabit tutun"
     static func roughText(fast: Bool) -> String {
@@ -114,13 +114,31 @@ struct SeriesRhythm: Equatable {
 
     /// Sayfa işe yaradıysa (ya da ikinci taramada da zayıf kaldıysa) söylenen yönlendirme. `seen`: görülen soru numaraları (varsa söylenir);
     /// `barelyMoved`: hareket takibi kameranın hep aynı yerde kaldığını ölçtü (bkz. `MotionSummary.barelyMoved`)
-    static func nextPageText(page: Int, good: Bool, seen: [Int] = [], barelyMoved: Bool = false) -> String {
+    /// `hint`: sayfa okundu ama kadraj düzeltilebilir (yazı bir kenarda kesiliyor, sayfa eğik…; bkz. `ShotIssue.mainHint`): sıradaki sayfa için söylenir.
+    /// `fault`: ikinci taramada da zayıf kalan sayfanın nedeni (adıyla)
+    static func nextPageText(page: Int, good: Bool, seen: [Int] = [], barelyMoved: Bool = false, hint: ShotIssue? = nil, fault: ShotIssue? = nil) -> String {
         let name = Say.ordinalCapital(page)
-        guard good else { return "\(name) sayfa yine zayıf; eldeki görüntüler gönderilecek. Sonraki sayfaya geçin." }
+        guard good else {
+            let why = fault.map { " (\($0.name))" } ?? ""
+            return "\(name) sayfa yine zayıf\(why); eldeki görüntüler gönderilecek. Sonraki sayfaya geçin."
+        }
         var text = "\(name) sayfa tamam."
         if !seen.isEmpty { text += " Görülen sorular: \(Say.compactList(seen))." }
         if barelyMoved { text += " Kamera az kaydırıldı; sayfanın tamamı görünmemiş olabilir." }
+        if let hint = hint { text += " " + hint.sentence() }
         return text + " Sonraki sayfaya geçin."
+    }
+
+    /// Sayfa kötüyse söylenen cümle (kullanıcı kararı 2026-11-30): sorun ADIYLA söylenir ve ona özgü ne yapılacağı eklenir. En çok görülen neden
+    /// asıl nedendir; ona yakın sayıda görülen ikinci neden "ayrıca" diye eklenir. Kameradan yeterli kare gelmediyse o söylenir.
+    static func reviewText(page: Int, quality q: PageQuality, fast: Bool = false) -> String {
+        let invalid = q.damaged + q.blurry
+        let starved = q.valid + invalid < minGoodFrames && invalid <= q.valid
+        guard !starved, let main = ShotIssue.mainFaults(q.issues) else {
+            return reviewText(page: page, damaged: q.issues.isEmpty ? q.damaged : 0, blurry: q.issues.isEmpty ? q.blurry : 0, fast: fast)
+        }
+        return "\(Say.ordinalCapital(page)) sayfa okunamadı. " + ShotIssue.faultText(main.first, second: main.second, fast: fast)
+            + " Bu sayfayı yeniden tarayın."
     }
 
     /// Sayfa kötüyse söylenen cümle: neden (hangisi çoksa önce) ve ne yapılacağı

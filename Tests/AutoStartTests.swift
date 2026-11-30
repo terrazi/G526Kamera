@@ -423,6 +423,36 @@ final class AutoStartFlowTests: XCTestCase {
         XCTAssertTrue(h.camera.holding, "Kamera açık, soru yeniden beklenir")
     }
 
+    /// Kullanıcı kararı 2026-11-30: beklenen soru görülmüyorsa nedeni adıyla söylenir (yazı bir kenarda kesiliyor, net değil, blok bozulması…);
+    /// tarama başlamaz, soru yeniden beklenir. Tek tük bakışta söylenmez: aynı neden art arda üç bakışta görülmelidir.
+    func testWhenTheExpectedQuestionIsNotSeenTheReasonIsSpokenAndTheQuestionIsAwaitedAgain() async {
+        let h = harness(seriesResults: [series()], pageReplies: [.success([FakeAnswering.reply(1)])])
+        _ = await h.startListening()
+        let ready = await waitUntil(45) { self.waiting(h) }
+        XCTAssertTrue(ready, "\(h.speaker.spoken)")
+        var cut = QuestionSight(frames: 3, numbers: [], looksLikeQuestion: false, chars: 120)
+        cut.issue = .cutLeft
+        h.camera.sights = Array(repeating: cut, count: AutoStart.troubleLooks)
+        let base = h.camera.spotCalls
+        for look in 1...AutoStart.troubleLooks {
+            XCTAssertFalse(h.speaker.spoken.contains(ShotIssue.cutLeft.sentence()), "\(look - 1) bakışta söylenmez")
+            h.scheduler.advance(by: AutoStart.tick + 0.1)
+            let looked = await waitUntil(10) { h.camera.spotCalls >= base + look }
+            XCTAssertTrue(looked, "\(look). bakış yapılmadı")
+            await settle()
+        }
+        let said = await waitUntil(10) { h.speaker.spoken.contains(ShotIssue.cutLeft.sentence()) && self.waiting(h) }
+        XCTAssertTrue(said, "\(h.speaker.spoken)")
+        XCTAssertEqual(h.vm.auto.troubleSaid, 1)
+        XCTAssertEqual(h.camera.seriesCalls.count, 0, "Neden söylenir, tarama başlamaz")
+        XCTAssertTrue(h.camera.holding, "Kamera açık, soru yeniden beklenir")
+        // Soru kadraja alınınca akış olağan sürer
+        h.camera.sights = [questionOne, questionOne, questionOne, questionOne]
+        h.scheduler.advance(by: AutoStart.tick + 0.1)
+        let started = await waitUntil(10) { h.camera.seriesCalls.count == 1 }
+        XCTAssertTrue(started, "\(h.speaker.spoken)")
+    }
+
     func testAQuestionWhoseNumberCannotBeReadStartsTheScanAfterTwentySeconds() async {
         let h = harness(seriesResults: [series()], pageReplies: [.success([FakeAnswering.reply(1)])])
         _ = await h.startListening()
