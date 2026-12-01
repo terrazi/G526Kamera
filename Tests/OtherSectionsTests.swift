@@ -209,7 +209,7 @@ final class OtherSectionsTests: XCTestCase {
         XCTAssertEqual(h.vm.answers.map { $0.spoken }, ["Soru 7, Bursa, 1/2"], "Bölümün kendi cevabı yerinde")
         XCTAssertEqual(transcript(h), ["7. Soru / Bursa / 1/2", "Başka Bölüm 1 - 7. Soru / Erzurum / Arıların polen taşıması",
                                        "Başka Bölüm 2 - 7. Soru / Ceyhan / Kıyafetler anlam kazanır"])
-        XCTAssertFalse(h.speaker.spoken.contains(Say.answerReplaced(7)), "Hiçbir cevap değiştirilmedi")
+        XCTAssertFalse(h.speaker.allCalls.contains { $0.text == Say.answerReplaced(7) }, "Hiçbir cevap değiştirilmedi")
     }
 
     /// Kullanıcı 2026-12-01: "sorular aynı ise başka bölüm olarak yazılmamalı; aynı soruyu ikinci defa okutup farklı cevap alırsa eskisinin üzerine yazabilmeli"
@@ -226,7 +226,8 @@ final class OtherSectionsTests: XCTestCase {
         XCTAssertTrue(back)
         XCTAssertTrue(h.vm.others.isEmpty, "Aynı soru başka bölüm olarak yazılmaz")
         XCTAssertEqual(transcript(h), ["9. Soru / Erzurum / V"])
-        XCTAssertTrue(h.speaker.spoken.contains(Say.answerReplaced(9)))
+        let told = await waitUntil(45) { h.speaker.announcements.contains(Say.answerReplaced(9)) }
+        XCTAssertTrue(told, "Aynı sorunun cevabı değişince söylenir: \(h.speaker.allCalls.map { $0.text })")
     }
 
     func testTheSectionNameIsWrittenInFrontOfEveryAnswer() async {
