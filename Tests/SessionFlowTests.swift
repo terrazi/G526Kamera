@@ -124,7 +124,7 @@ final class SessionFlowTests: XCTestCase {
 
         let folder = h.vm.sessionFolder!
         let transcript = try? String(contentsOf: folder.appendingPathComponent("cevaplar.txt"))
-        XCTAssertEqual(transcript, "Soru 1, Denizli, Örgütsel Davranış\n")
+        XCTAssertEqual(transcript, "1. Soru / Denizli / Örgütsel Davranış\n")
     }
 
     func testProgramAsksForTheNextQuestionItselfAfterTheAnswerIsHeard() async {

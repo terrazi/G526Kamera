@@ -295,6 +295,7 @@ extension SessionViewModel {
         guard let folder = editFolder(section: section) else { return false }
         deps.library.removeExisting(question: number, in: folder)
         if !deps.library.removeTranscript(number: number, in: folder) { warn("yazi", Say.transcriptFailed) }
+        deps.library.saveTrace("", number: number, other: 0, in: folder)
         refreshReplayAvailability()
         tlog("[kayıt] \(section). bölüm, soru \(number) silindi (başka bölüm: ses dosyası ve düz yazı satırı)")
         return false
@@ -352,23 +353,30 @@ extension SessionViewModel {
     func renumberRecord(_ change: PendingRenumber) -> Bool {
         guard let folder = editFolder(section: change.section) else { return false }
         let current = change.section == sectionIndex
-        let existingLine: String? = (current ? answers.first(where: { $0.number == change.from })?.spoken : nil)
-            ?? deps.library.transcriptRecords(in: folder).first(where: { $0.number == change.from })?.spoken
+        let existing: AnswerRecord? = (current ? answers.first(where: { $0.number == change.from }) : nil)
+            ?? deps.library.transcriptRecords(in: folder).first(where: { $0.number == change.from })
         guard deps.library.renumberFiles(from: change.from, to: change.to, in: folder) else {
             warn("yazi", Say.renumberFailed)
             return false
         }
-        if let line = existingLine {
-            if !deps.library.renumberTranscript(from: change.from, to: change.to, line: renumberedLine(line, from: change.from, to: change.to), in: folder) {
+        if let record = existing {
+            // Dosyadaki satır yeni numarayla ve kendi bölümünün adıyla yeniden yazılır (biçim: `TranscriptLine`)
+            let moved = AnswerRecord(number: change.to, option: record.option, text: record.text,
+                                     spoken: renumberedLine(record.spoken, from: change.from, to: change.to))
+            if !deps.library.renumberTranscript(from: change.from, to: change.to, line: TranscriptLine.line(for: moved, section: change.section), in: folder) {
                 warn("yazi", Say.transcriptFailed)
             }
         } else if !deps.library.removeTranscript(number: change.to, in: folder) {
             warn("yazi", Say.transcriptFailed)   // eski kayıt silinirken yeni numaranın bayat satırı da gider
         }
+        // Soru izi numarayla birlikte taşınır (yeni numaranın bayat izi kalmasın)
+        let movedTrace = deps.library.traces(in: folder)[AnswerLibrary.traceKey(number: change.from, other: 0)] ?? ""
+        deps.library.saveTrace("", number: change.from, other: 0, in: folder)
+        deps.library.saveTrace(movedTrace, number: change.to, other: 0, in: folder)
         if current {
             if let record = answers.first(where: { $0.number == change.from }) {
                 let moved = AnswerRecord(number: change.to, option: record.option, text: record.text,
-                                         spoken: renumberedLine(record.spoken, from: change.from, to: change.to))
+                                         spoken: renumberedLine(record.spoken, from: change.from, to: change.to), trace: record.trace)
                 answers.removeAll { $0.number == change.from || $0.number == change.to }
                 answers.append(moved)
                 answers.sort { $0.number < $1.number }

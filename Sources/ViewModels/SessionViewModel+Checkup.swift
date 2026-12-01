@@ -36,8 +36,7 @@ extension SessionViewModel {
                 // Otomatik zamanlı başlatma: beklenmedik kapanmadan dönüşte de kayıtlı cevaplar yüklenir (sıradaki soru ve sınavın bitişi onlardan
                 // hesaplanır; tarama ilk tetik aranmadan, geri sayımla sürer)
                 if cameraSettings.autoStart, cameraSettings.pageSeries, answers.isEmpty, let folder = sessionFolder {
-                    answers = deps.library.transcriptRecords(in: folder)
-                    answerOrder = answers.map { $0.number }
+                    loadRecords(from: folder)
                 }
             }
         } catch {

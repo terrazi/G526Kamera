@@ -453,7 +453,7 @@ extension SessionViewModel {
                     pageBeingRead = shot
                     pageSpokenAll = replies.map { $0.spoken }.filter { !$0.isEmpty }
                     pageReplyNumbers = replies.compactMap { $0.number }
-                    tlog("[sayfa] Gemini sayfa için \(replies.count) cevap verdi")
+                    tlog("[sayfa] Gemini sayfa için \(replies.count) cevap verdi (soru izi olan: \(replies.filter { !$0.trace.isEmpty }.count))")
                     reply = first
                 } else {
                     reply = try await deps.answering.answer(capture: shot, expectedNumber: expected)

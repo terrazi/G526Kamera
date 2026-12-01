@@ -155,15 +155,15 @@ final class SkipDeleteFlowTests: XCTestCase {
         _ = await h.startListening()
         await answerOne(h, number: 1)
         await answerOne(h, number: 2)
-        XCTAssertTrue(transcript(h).contains("Soru 2,"))
+        XCTAssertTrue(transcript(h).contains("2. Soru /"))
         await askToDeleteLast(h, number: 2)
         say(h, "evet")
         let done = await waitUntil(45) { h.speaker.spoken.last == Say.lastQuestionDeleted(2, cameraNext: false) && h.vm.listenMode == .question && h.vm.phase == .listening }
         XCTAssertTrue(done, "\(h.speaker.spoken)")
         XCTAssertEqual(h.vm.answers.map { $0.number }, [1], "Cevap listeden gitti")
         XCTAssertEqual(files(h), ["soru_1"], "Ses dosyası silindi, öteki soru korundu")
-        XCTAssertFalse(transcript(h).contains("Soru 2,"), "Düz yazıdaki satır silindi")
-        XCTAssertTrue(transcript(h).contains("Soru 1,"), "Öteki cevabın satırı korundu")
+        XCTAssertFalse(transcript(h).contains("2. Soru /"), "Düz yazıdaki satır silindi")
+        XCTAssertTrue(transcript(h).contains("1. Soru /"), "Öteki cevabın satırı korundu")
         XCTAssertFalse(h.vm.questions.contains { $0.number == 2 }, "Ana ekrandaki satır silindi")
         XCTAssertEqual(h.vm.nextNumber, 2, "Silinen soru yeniden okunacağı için sıradaki numara ona döner")
         XCTAssertNil(h.vm.pendingDelete)
@@ -182,7 +182,7 @@ final class SkipDeleteFlowTests: XCTestCase {
         XCTAssertTrue(back, "\(h.speaker.spoken)")
         XCTAssertEqual(h.vm.answers.map { $0.number }, [1, 2])
         XCTAssertEqual(files(h), ["soru_1", "soru_2"])
-        XCTAssertTrue(transcript(h).contains("Soru 2,"))
+        XCTAssertTrue(transcript(h).contains("2. Soru /"))
         XCTAssertNil(h.vm.pendingDelete)
     }
 

@@ -108,8 +108,8 @@ final class NumberEditFlowTests: XCTestCase {
         XCTAssertEqual(h.vm.answers.map { $0.number }, [1, 3])
         XCTAssertEqual(files(h, in: h.vm.sessionFolder), ["soru_1", "soru_3"], "Yalnız 2. sorunun ses dosyası silindi")
         let text = transcript(h.vm.sessionFolder)
-        XCTAssertFalse(text.contains("Soru 2,"))
-        XCTAssertTrue(text.contains("Soru 1,") && text.contains("Soru 3,"))
+        XCTAssertFalse(text.contains("2. Soru /"))
+        XCTAssertTrue(text.contains("1. Soru /") && text.contains("3. Soru /"))
         XCTAssertFalse(h.vm.questions.contains { $0.number == 2 })
         XCTAssertEqual(h.vm.nextNumber, 4, "Eski bir soru silinince sıradaki numara değişmez")
         XCTAssertNil(h.vm.pendingDelete)
@@ -137,7 +137,7 @@ final class NumberEditFlowTests: XCTestCase {
         _ = await wait(h, spoken: Say.deleteCancelled, mode: .question)
         XCTAssertEqual(h.vm.answers.map { $0.number }, [1, 2, 3])
         XCTAssertEqual(files(h, in: h.vm.sessionFolder), ["soru_1", "soru_2", "soru_3"])
-        XCTAssertTrue(transcript(h.vm.sessionFolder).contains("Soru 2,"))
+        XCTAssertTrue(transcript(h.vm.sessionFolder).contains("2. Soru /"))
     }
 
     func testANumberWithoutARecordIsRejectedAndNothingIsDeleted() async {
@@ -203,8 +203,8 @@ final class NumberEditFlowTests: XCTestCase {
         XCTAssertEqual(h.vm.answers.map { $0.number }, [1, 3, 4])
         XCTAssertEqual(files(h, in: h.vm.sessionFolder), ["soru_1", "soru_3", "soru_4"], "Ses dosyası da yeni numarayla")
         let text = transcript(h.vm.sessionFolder)
-        XCTAssertFalse(text.contains("Soru 2,"))
-        XCTAssertTrue(text.contains("Soru 4,"))
+        XCTAssertFalse(text.contains("2. Soru /"))
+        XCTAssertTrue(text.contains("4. Soru /"))
         XCTAssertTrue(h.vm.questions.contains { $0.number == 4 })
         XCTAssertFalse(h.vm.questions.contains { $0.number == 2 })
         XCTAssertEqual(h.vm.nextNumber, 4, "Eski bir soru düzeltilince sıradaki numara değişmez")
@@ -237,8 +237,8 @@ final class NumberEditFlowTests: XCTestCase {
         XCTAssertEqual(h.vm.answers.map { $0.number }, [1, 2])
         XCTAssertEqual(files(h, in: h.vm.sessionFolder), ["soru_1", "soru_2"])
         let lines = transcript(h.vm.sessionFolder).split(separator: "\n").map(String.init)
-        XCTAssertEqual(lines.filter { $0.hasPrefix("Soru 1,") }.count, 1, "Aynı numaralı iki satır kalmaz: \(lines)")
-        XCTAssertFalse(lines.contains { $0.hasPrefix("Soru 3,") })
+        XCTAssertEqual(lines.filter { $0.contains("1. Soru /") }.count, 1, "Aynı numaralı iki satır kalmaz: \(lines)")
+        XCTAssertFalse(lines.contains { $0.contains("3. Soru /") })
     }
 
     func testRenumberNoChangesNothing() async {
@@ -253,7 +253,7 @@ final class NumberEditFlowTests: XCTestCase {
         _ = await wait(h, spoken: Say.renumberCancelled(cameraNext: false), mode: .question)
         XCTAssertEqual(h.vm.answers.map { $0.number }, [1, 2, 3])
         XCTAssertEqual(files(h, in: h.vm.sessionFolder), ["soru_1", "soru_2", "soru_3"])
-        XCTAssertTrue(transcript(h.vm.sessionFolder).contains("Soru 2,"))
+        XCTAssertTrue(transcript(h.vm.sessionFolder).contains("2. Soru /"))
     }
 
     func testRenumberConfirmationAsksThreeTimesThenChangesNothing() async {
@@ -315,7 +315,7 @@ final class NumberEditFlowTests: XCTestCase {
         _ = await wait(h, spoken: Say.chosenQuestionDeleted(1, section: 2, reread: true, cameraNext: false), mode: .question)
         XCTAssertEqual(files(h, in: second), [], "2. bölümün 1. sorusu silindi")
         XCTAssertEqual(files(h, in: first), ["soru_1", "soru_2"], "1. bölümün cevapları yerinde")
-        XCTAssertTrue(transcript(first).contains("Soru 1,") && transcript(first).contains("Soru 2,"))
+        XCTAssertTrue(transcript(first).contains("1. Soru /") && transcript(first).contains("2. Soru /"))
         XCTAssertTrue(h.vm.answers.isEmpty)
     }
 
@@ -331,8 +331,8 @@ final class NumberEditFlowTests: XCTestCase {
         say(h, "evet")
         _ = await wait(h, spoken: Say.chosenQuestionDeleted(2, section: 1, reread: false, cameraNext: false), mode: .question)
         XCTAssertEqual(files(h, in: first), ["soru_1"])
-        XCTAssertFalse(transcript(first).contains("Soru 2,"))
-        XCTAssertTrue(transcript(first).contains("Soru 1,"))
+        XCTAssertFalse(transcript(first).contains("2. Soru /"))
+        XCTAssertTrue(transcript(first).contains("1. Soru /"))
         XCTAssertEqual(files(h, in: second), ["soru_1"], "2. bölüm etkilenmedi")
         XCTAssertEqual(h.vm.answers.map { $0.number }, [1], "Şu anki bölümün cevapları etkilenmedi")
     }
@@ -350,7 +350,7 @@ final class NumberEditFlowTests: XCTestCase {
         say(h, "evet")
         _ = await wait(h, spoken: Say.questionRenumbered(from: 2, to: 3, section: 1, cameraNext: false), mode: .question)
         XCTAssertEqual(files(h, in: first), ["soru_1", "soru_3"])
-        XCTAssertTrue(transcript(first).contains("Soru 3,") && !transcript(first).contains("Soru 2,"))
+        XCTAssertTrue(transcript(first).contains("3. Soru /") && !transcript(first).contains("2. Soru /"))
         XCTAssertEqual(files(h, in: second), ["soru_1"])
         XCTAssertEqual(h.vm.answers.map { $0.number }, [1])
         XCTAssertEqual(h.vm.nextNumber, 2, "Şu anki bölümün sıradaki numarası değişmedi")

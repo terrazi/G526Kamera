@@ -224,6 +224,8 @@ final class SessionViewModel: ObservableObject {
     /// Dikte edilen (ve kırpılmış) soru metni
     @Published var liveText = ""
     @Published var answers: [AnswerRecord] = []
+    /// Aynı numaralı FARKLI soruların cevapları ("Başka Bölüm 1…3"; bkz. `OtherSections`): bölümün cevap sayısına ve eksik hesabına girmezler
+    var others: [AnswerRecord] = []
     /// Yüklenen sorular ve her birinin Gemini'ye gidiş durumu (ana ekrandaki tek liste; yükleme sırasıyla)
     @Published var questions: [QuestionEntry] = []
     /// "Sesi dene" sonucu ve çalışıyor mu
@@ -654,6 +656,7 @@ final class SessionViewModel: ObservableObject {
         liveText = ""
         liveEnglish = ""
         answers = []
+        others = []
         answerOrder = []
         pendingDelete = nil
         pendingRenumber = nil
@@ -1452,6 +1455,7 @@ final class SessionViewModel: ObservableObject {
         if let folder = sessionFolder {
             deps.library.removeExisting(question: number, in: folder)
             if !deps.library.removeTranscript(number: number, in: folder) { warn("yazi", Say.transcriptFailed) }
+            deps.library.saveTrace("", number: number, other: 0, in: folder)
         }
         questions.removeAll { entry in
             guard entry.number == number else { return false }
@@ -1586,6 +1590,7 @@ final class SessionViewModel: ObservableObject {
                 try place(exam: exam, section: sectionPlan.isEmpty ? 0 : 1)
                 nextNumber = 1
                 answers = []
+                others = []
                 answerOrder = []
                 deps.journal.saveNextNumber(1)
                 saveLocation()
@@ -1599,8 +1604,7 @@ final class SessionViewModel: ObservableObject {
         }
         if goOn {
             if let folder = sessionFolder {
-                answers = deps.library.transcriptRecords(in: folder)
-                answerOrder = answers.map { $0.number }
+                loadRecords(from: folder)
             }
             deps.journal.saveNextNumber(nextNumber)
             tlog("[açılış] önceki kayıttan devam: \(offer?.answers ?? answers.count) cevap, sıradaki soru \(nextNumber)")
@@ -1950,7 +1954,13 @@ final class SessionViewModel: ObservableObject {
             nextNumber = number + 1
             // Cevap cümlesi (kulaklıktan okunan ve dosyaya yazılan) her zaman kaydedilen numarayı taşır
             let spoken = reply.number == number ? reply.spoken : AnswerParser.spokenLine(number: number, option: reply.option, text: reply.text, fallback: reply.spoken)
-            let record = AnswerRecord(number: number, option: reply.option, text: reply.text, spoken: spoken)
+            var record = AnswerRecord(number: number, option: reply.option, text: reply.text, spoken: spoken, trace: reply.trace)
+            // Bu numaranın kayıtlı cevabı varsa: aynı soru mu (cevabı yenilenir), başka bölümün aynı numaralı sorusu mu (ayrıca saklanır)
+            let place = placeForAnswer(record)
+            if case .other(let slot, _) = place {
+                record = AnswerRecord(number: number, option: reply.option, text: reply.text, spoken: spoken + OtherSections.spokenSuffix(slot),
+                                      other: slot, trace: reply.trace)
+            }
             tlog("[soru \(number)] numara kaynağı: \(source.logName)")
             finishEntry(.answered(record.spoken), number: number, model: reply.model, source: source)
             retriedShots.removeAll()   // internet ve Gemini çalışıyor: telefonda bekleyen çekimler yeniden denenebilir (bkz. resendablePending)
@@ -1964,21 +1974,31 @@ final class SessionViewModel: ObservableObject {
                 warn("yedek", reply.note)
                 if changed, !reply.spokenNote.isEmpty { announce(reply.spokenNote) }
             }
-            let replacing = answers.contains { $0.number == number }   // aynı numaralı eski cevap ezilecek mi (numara yanlış okunmuş olabilir)
-            store(record)
-            if replacing {
-                tlog("[soru \(number)] bu numaranın önceki cevabı yenisiyle değiştirildi")
-                announce(Say.answerReplaced(number))
+            switch place {
+            case .main(let replacing):   // aynı numaralı eski cevap eziliyor mu (aynı soru yeniden okundu ya da numara yanlış okunmuş olabilir)
+                store(record)
+                if replacing {
+                    tlog("[soru \(number)] bu numaranın önceki cevabı yenisiyle değiştirildi")
+                    announce(Say.answerReplaced(number))
+                }
+                completePassage(for: number)
+            case .other(let slot, let replacing):
+                storeOther(record)
+                tlog("[soru \(number)] aynı numaralı farklı soru: \(OtherSections.title(slot)) olarak \(replacing ? "yenilendi" : "saklandı")")
+                if replacing { announce(Say.otherAnswerReplaced(number, slot: slot)) }
             }
-            completePassage(for: number)
             deps.journal.saveNextNumber(nextNumber)
             deps.journal.savePending(PendingWork(question: question, english: english, spokenNumber: spokenNumber, number: number, spoken: record.spoken))
             phase = .speaking
             unheard = record
             var base: URL?
             if let folder = sessionFolder {
-                deps.library.removeExisting(question: number, in: folder)
-                base = deps.library.fileBase(question: number, in: folder)
+                if record.other > 0 {
+                    deps.library.removeExisting(question: number, other: record.other, in: folder)
+                } else {
+                    deps.library.removeExisting(question: number, in: folder)
+                }
+                base = deps.library.fileBase(question: number, other: record.other, in: folder)
             }
             if let task = voiceTask { await task.value }   // çalan bir uyarı varsa bitsin, üst üste konuşulmasın
             guard !Task.isCancelled, phase == .speaking else { return }
@@ -1990,7 +2010,7 @@ final class SessionViewModel: ObservableObject {
             unheard = nil
             clearWarning("cevap")
             clearWarning("ses")
-            verifyRecording(number: number, requested: base != nil)
+            verifyRecording(number: number, requested: base != nil && record.other == 0)
             refreshReplayAvailability()
             await settleAnnouncements()   // cevap duyulduktan sonra bekleyen uyarılar (şarj, ücretli model…) söylenir
             guard !Task.isCancelled, phase == .speaking else { return }
@@ -2066,9 +2086,64 @@ final class SessionViewModel: ObservableObject {
         }
         answerOrder.removeAll { $0 == record.number }
         answerOrder.append(record.number)
-        if let folder = sessionFolder, !deps.library.upsertTranscript(record.spoken, number: record.number, in: folder) {
+        guard let folder = sessionFolder else { return }
+        if !deps.library.upsertTranscript(TranscriptLine.line(for: record, section: sectionIndex), number: record.number, in: folder) {
             warn("yazi", Say.transcriptFailed)
         }
+        deps.library.saveTrace(record.trace, number: record.number, other: 0, in: folder)
+    }
+
+    /// Aynı numaralı FARKLI sorunun cevabı: bölümün kendi cevabına dokunulmaz, "Başka Bölüm N" olarak ayrıca saklanır (bkz. `OtherSections`)
+    private func storeOther(_ record: AnswerRecord) {
+        others.removeAll { $0.number == record.number && $0.other == record.other }
+        others.append(record)
+        others.sort { $0.number != $1.number ? $0.number < $1.number : $0.other < $1.other }
+        guard let folder = sessionFolder else { return }
+        let line = TranscriptLine.line(for: record, section: sectionIndex)
+        if !deps.library.upsertTranscript(line, number: record.number, other: record.other, in: folder) {
+            warn("yazi", Say.transcriptFailed)
+        }
+        deps.library.saveTrace(record.trace, number: record.number, other: record.other, in: folder)
+    }
+
+    /// Yeni gelen cevabın yeri: bu numaranın kayıtlı cevaplarıyla (bölümün kendi cevabı ve başka bölüm kayıtları) soru izi karşılaştırılır.
+    /// İz yoksa eski davranış geçerlidir: aynı numaranın cevabı yenisiyle değişir.
+    func placeForAnswer(_ record: AnswerRecord) -> OtherSections.Place {
+        var known: [OtherSections.Known] = []
+        if let main = answers.first(where: { $0.number == record.number }) {
+            known.append(OtherSections.Known(other: 0, trace: main.trace, answer: main.answerKey))
+        }
+        for item in others where item.number == record.number {
+            known.append(OtherSections.Known(other: item.other, trace: item.trace, answer: item.answerKey))
+        }
+        let place = OtherSections.place(trace: record.trace, answer: record.answerKey, known: known)
+        if !known.isEmpty {
+            let verdicts = known.map { item -> String in
+                let name = item.other == 0 ? "bölümün cevabı" : OtherSections.title(item.other)
+                guard !record.trace.isEmpty, !item.trace.isEmpty else { return "\(name): iz yok" }
+                switch QuestionTrace.compare(record.trace, item.trace) {
+                case .some(.same): return "\(name): aynı soru"
+                case .some(.different): return "\(name): farklı soru"
+                case .some(.unsure): return "\(name): kararsız"
+                case .none: return "\(name): iz kısa"
+                }
+            }
+            tlog("[soru \(record.number)] aynı numara kayıtlı; yeni iz \"\(record.trace)\" → " + verdicts.joined(separator: "; "))
+        }
+        return place
+    }
+
+    /// Klasördeki kayıtları yükler (önceki kayıttan devam): bölümün cevapları, başka bölüm kayıtları ve soru izleri
+    func loadRecords(from folder: URL) {
+        let traces = deps.library.traces(in: folder)
+        func traced(_ record: AnswerRecord) -> AnswerRecord {
+            var copy = record
+            copy.trace = traces[AnswerLibrary.traceKey(number: record.number, other: record.other)] ?? ""
+            return copy
+        }
+        answers = deps.library.transcriptRecords(in: folder).map(traced)
+        others = deps.library.otherRecords(in: folder).map(traced)
+        answerOrder = answers.map { $0.number }
     }
 
     private func handleSpeakError(_ error: SpeakError) async {
@@ -2090,7 +2165,7 @@ final class SessionViewModel: ObservableObject {
                     unheard = nil
                     clearWarning("ses")
                     tlog("[ses] okuma ikinci denemede oldu: soru \(record.number)")
-                    verifyRecording(number: record.number, requested: sessionFolder != nil)   // yeniden okuma dosya yazmaz: eksikse kırmızı kutuda görünür
+                    verifyRecording(number: record.number, requested: sessionFolder != nil && record.other == 0)   // yeniden okuma dosya yazmaz: eksikse kırmızı kutuda görünür
                     refreshReplayAvailability()
                 } catch SpeakError.routeUnsafe {
                     enterHardwarePause(AudioRouting.verdict(deps.route.snapshot()))
@@ -2137,11 +2212,14 @@ final class SessionViewModel: ObservableObject {
     func rereadUnheard(_ record: AnswerRecord) async -> Bool {
         var base: URL?
         if let folder = sessionFolder {
-            let exists = deps.library.answerFiles(in: folder).contains { AnswerLibrary.questionNumber(fromFileName: $0.lastPathComponent) == record.number }
-            if !exists { base = deps.library.fileBase(question: record.number, in: folder) }
+            let exists = deps.library.answerFiles(in: folder).contains { file in
+                guard let key = AnswerLibrary.fileKey(fromFileName: file.lastPathComponent) else { return false }
+                return key.number == record.number && key.other == record.other
+            }
+            if !exists { base = deps.library.fileBase(question: record.number, other: record.other, in: folder) }
         }
         guard await speakNotice(record.spoken, saveAs: base) else { return false }
-        verifyRecording(number: record.number, requested: base != nil)
+        verifyRecording(number: record.number, requested: base != nil && record.other == 0)
         refreshReplayAvailability()
         return true
     }

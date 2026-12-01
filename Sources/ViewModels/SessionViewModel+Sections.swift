@@ -137,6 +137,7 @@ extension SessionViewModel {
         endScope = .test
         nextNumber = 1
         answers = []
+        others = []
         answerOrder = []
         passage = nil
         passageDraft = nil

@@ -14,6 +14,8 @@ struct GeminiReply: Equatable {
     /// Kulaklıktan söylenen tek kısa cümle: yalnız cevap diğer modeller yanıt vermeyince ÜCRETLİ modelden geldiyse "Ücretli modelden cevaplandı."
     /// (para harcandığı bilinsin). Hangi ücretsiz modelin cevapladığı ve sunucunun hata metinleri söylenmez; ayrıntı yalnız ekrandaki `note` içindedir.
     var spokenNote: String = ""
+    /// Soru izi: sorunun başı ve A şıkkının başı (bkz. `QuestionTrace`); Gemini yazmadıysa boş
+    var trace: String = ""
 }
 
 @MainActor
@@ -249,6 +251,19 @@ final class GeminiAnswerService: Answering {
     Mesajda ayrıca kullanıcının daha önce çektiği ORTAK PARAGRAFIN görüntüleri (PDF ya da fotoğraf) ve videosu da olabilir (mesajdaki not hangi görüntünün paragrafa, hangisinin \
     soruya ait olduğunu söyler): çekilen soru o paragrafın sorularından biriyse paragrafı oradan oku ve soruyu ona dayanarak yanıtla. \
     Cevap metnini şıktan kısaca yaz. Giriş, açıklama, markdown, tırnak ve ek cümle yazma. Emin değilsen en olası şıkkı yaz.
+
+    \(GeminiAnswerService.traceRule)
+    """
+
+    /// Soru izi kuralı (kamera sorusu ve toplu çekim komutlarının sonuna eklenir; bkz. `QuestionTrace`): program aynı numarayla gelen iki cevabın aynı
+    /// soruya mı, başka bölümün aynı numaralı sorusuna mı ait olduğunu bu izle anlar (kullanıcı kararı 2026-12-01)
+    static let traceRule = """
+    SORU İZİ (zorunlu, yukarıdaki biçimin devamıdır): Her cevap satırının SONUNA, cevap metninden sonra, önce " || " yazıp sorunun kitapçıkta \
+    soru numarasından hemen sonra basılı İLK SEKİZ SÖZCÜĞÜNÜ aynen yaz; sonra yine " || " yazıp A şıkkının ilk dört sözcüğünü aynen yaz. \
+    Bu sözcükleri çözme, özetleme, düzeltme: sayfada nasıl basılıysa öyle yaz (soru bir formülle ya da sayıyla başlıyorsa onu düz yazıyla yaz). \
+    Soru kökünü değil, numaradan hemen sonra gelen yazıyı yaz (soru bir paragrafla ya da numaralı cümlelerle başlıyorsa onların başını). \
+    Bu bölüm kullanıcıya okunmaz; program aynı numaralı iki sorunun aynı soru olup olmadığını bununla anlar. \
+    Örnek: Soru 4, Denizli, Örgütsel Davranış || Aşağıdakilerden hangisi yönetimin temel işlevlerinden biri değildir || Planlama
     """
 
     /// Toplu çekim için sistem komutu: cevap biçimi aynıdır, ama görüntülerde görünen BÜTÜN sayfalardaki BÜTÜN sorular, her biri ayrı satırda, numara sırasıyla cevaplanır
@@ -282,6 +297,8 @@ final class GeminiAnswerService: Answering {
     numarası çıkarılamıyorsa tahmin yürütme ve o soru için satır yazma; sayfa numarası, üst ve alt bilgi soru değildir. \
     Cevap metnini şıktan kısaca yaz. Giriş, açıklama, markdown, madde işareti, tırnak ve ek cümle yazma: yalnız soru satırları. Birleştirilmiş soruda doğru şıktan emin değilsen en olası şıkkı yaz.
     Hiçbir karede (birleştirerek bile) tam soru çıkarılamıyorsa (boş görüntü, kapak, yönerge, yalnız kesik sorular) başka hiçbir şey yazmadan yalnız şunu yaz: SORU YOK
+
+    \(GeminiAnswerService.traceRule)
     """
 
     /// Toplu çekim kullanıcı mesajı (görüntü parçalarından sonra gelir)
@@ -716,7 +733,7 @@ final class GeminiAnswerService: Answering {
                     let spokenNote = (!profile.free && failedFree) ? Say.paidModelUsed : ""
                     return parsedList.map { parsed in
                         GeminiReply(number: parsed.number, option: parsed.option, text: parsed.text,
-                                    spoken: parsed.spoken, model: profile.model, note: note, spokenNote: spokenNote)
+                                    spoken: parsed.spoken, model: profile.model, note: note, spokenNote: spokenNote, trace: parsed.trace)
                     }
                 } catch let error as GeminiError {
                     let turn = round == 0 ? "" : "[\(round + 1). tur] "

@@ -214,7 +214,7 @@ final class DeepReviewTests: XCTestCase {
         h.ask("Soru 2 başka soru")
         back = await waitUntil { h.vm.answers.count == 2 && h.vm.phase == .listening }
         XCTAssertTrue(back)
-        XCTAssertEqual(transcript(h), ["Soru 1, Bursa, Yeni cevap", "Soru 2, Ceyhan, Öteki"], "Eski cevap düz yazıdan silinir: ses dosyasıyla tutarlı kalır")
+        XCTAssertEqual(transcript(h), ["1. Soru / Bursa / Yeni cevap", "2. Soru / Ceyhan / Öteki"], "Eski cevap düz yazıdan silinir: ses dosyasıyla tutarlı kalır")
     }
 
     // MARK: Günlüğü kopyala

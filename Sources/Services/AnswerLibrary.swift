@@ -5,6 +5,7 @@ import Foundation
 /// Seçilmemişse ya da erişilemiyorsa uygulamanın kendi Belgeler dizini kullanılır ve ekranda uyarı çıkar.
 struct AnswerLibrary {
     static let transcriptName = "cevaplar.txt"
+    static let traceName = "soru_izleri.txt"
     static let audioExtensions: Set<String> = ["m4a", "caf", "mp3", "wav", "aac"]
 
     /// Şu an kullanılacak kök ve (varsa) kayıt klasörüyle ilgili uyarı
@@ -142,13 +143,23 @@ struct AnswerLibrary {
         return numbers.count
     }
 
-    /// "soru_12.m4a" → 12
+    /// "soru_12.m4a" → 12. Başka bölüm kaydının sesi ("soru_12_b1.m4a") bölümün kendi cevabı değildir: nil (sayılara ve eksik hesabına girmez).
     static func questionNumber(fromFileName name: String) -> Int? {
+        guard let key = fileKey(fromFileName: name), key.other == 0 else { return nil }
+        return key.number
+    }
+
+    /// "soru_12.m4a" → (12, 0); "soru_12_b1.m4a" → (12, 1). Cevap sesi değilse nil.
+    static func fileKey(fromFileName name: String) -> (number: Int, other: Int)? {
         let url = URL(fileURLWithPath: name)
         guard audioExtensions.contains(url.pathExtension.lowercased()) else { return nil }
         let stem = url.deletingPathExtension().lastPathComponent
         guard stem.hasPrefix("soru_") else { return nil }
-        return Int(stem.dropFirst("soru_".count))
+        let parts = stem.dropFirst("soru_".count).components(separatedBy: "_b")
+        guard let number = Int(parts[0]) else { return nil }
+        if parts.count == 1 { return (number, 0) }
+        guard parts.count == 2, let other = Int(parts[1]), other > 0 else { return nil }
+        return (number, other)
     }
 
     // MARK: Klasör işlemleri
@@ -219,14 +230,22 @@ struct AnswerLibrary {
 
     // MARK: Cevap dosyaları
 
-    /// Soru için dosya yolu, uzantısız ("…/soru_3"); uzantıyı kaydeden belirler
-    func fileBase(question number: Int, in folder: URL) -> URL {
-        return folder.appendingPathComponent("soru_\(number)")
+    /// Soru için dosya yolu, uzantısız ("…/soru_3"); uzantıyı kaydeden belirler. Başka bölüm kaydında (`other` 1…3) "…/soru_3_b1".
+    func fileBase(question number: Int, other: Int = 0, in folder: URL) -> URL {
+        return folder.appendingPathComponent(other > 0 ? "soru_\(number)_b\(other)" : "soru_\(number)")
     }
 
     /// Aynı numaralı eski kayıtları siler (soru yeniden okunup cevaplanınca çift dosya kalmasın)
     func removeExisting(question number: Int, in folder: URL) {
         for url in answerFiles(in: folder) where AnswerLibrary.questionNumber(fromFileName: url.lastPathComponent) == number {
+            try? fileManager.removeItem(at: url)
+        }
+    }
+
+    /// Başka bölüm kaydının eski ses dosyasını siler (aynı soru yeniden okunup cevabı değişince)
+    func removeExisting(question number: Int, other: Int, in folder: URL) {
+        for url in directAnswerFiles(in: folder) {
+            guard let key = AnswerLibrary.fileKey(fromFileName: url.lastPathComponent), key.number == number, key.other == other else { continue }
             try? fileManager.removeItem(at: url)
         }
     }
@@ -239,69 +258,87 @@ struct AnswerLibrary {
         return files
     }
 
-    /// Yalnız bu klasörün kendi cevap sesleri (alt klasörlere bakılmaz)
+    /// Yalnız bu klasörün kendi cevap sesleri (alt klasörlere bakılmaz). Başka bölüm kayıtlarının sesleri ("soru_7_b1") kendi numaralarının
+    /// hemen ardından gelir: sınav sonundaki tekrar onları da okur.
     func directAnswerFiles(in folder: URL) -> [URL] {
         let names = (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []
-        let numbered = names.compactMap { name -> (Int, String)? in
-            guard let number = AnswerLibrary.questionNumber(fromFileName: name) else { return nil }
-            return (number, name)
+        let numbered = names.compactMap { name -> (Int, Int, String)? in
+            guard let key = AnswerLibrary.fileKey(fromFileName: name) else { return nil }
+            return (key.number, key.other, name)
         }
         return numbered
-            .sorted { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 < $1.1 }
-            .map { folder.appendingPathComponent($0.1) }
+            .sorted { $0.0 != $1.0 ? $0.0 < $1.0 : ($0.1 != $1.1 ? $0.1 < $1.1 : $0.2 < $1.2) }
+            .map { folder.appendingPathComponent($0.2) }
     }
 
-    /// Düz yazıdaki ("cevaplar.txt") cevap satırları; her satır "Soru N, …" biçimindedir. Önceki kayıttan devam edilirken cevap listesini ve
-    /// "son cevabı tekrarla" komutunu besler. Dosya yoksa ya da okunamazsa boş.
-    func transcriptRecords(in folder: URL) -> [AnswerRecord] {
+    /// Düz yazıdaki ("cevaplar.txt") satırlar, çözülmüş hâlleriyle (biçim: `TranscriptLine`). Çözülemeyen satırlar `entry == nil` ile gelir
+    /// (dosya yeniden yazılırken korunurlar). Dosya yoksa ya da okunamazsa `nil`.
+    private func transcriptLines(in folder: URL) -> [(line: String, entry: TranscriptLine.Entry?)]? {
         let url = folder.appendingPathComponent(AnswerLibrary.transcriptName)
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        return text.split(separator: "\n", omittingEmptySubsequences: true).compactMap { raw -> AnswerRecord? in
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return text.split(separator: "\n", omittingEmptySubsequences: true).map { raw in
             let line = String(raw)
-            guard line.hasPrefix("Soru ") else { return nil }
-            guard let number = Int(line.dropFirst("Soru ".count).prefix(while: { $0.isNumber })) else { return nil }
-            return AnswerRecord(number: number, option: "", text: "", spoken: line)
+            return (line, TranscriptLine.parse(line))
+        }
+    }
+
+    private func writeTranscript(_ lines: [String], in folder: URL) -> Bool {
+        let url = folder.appendingPathComponent(AnswerLibrary.transcriptName)
+        do {
+            try (lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Bölümün kendi cevapları (başka bölüm kayıtları hariç). Önceki kayıttan devam edilirken cevap listesini ve "son cevabı tekrarla" komutunu
+    /// besler. Okunan cümle satırdan yeniden kurulur ("1. Bölüm - 7. Soru / Bursa / 1/2" → "Soru 7, Bursa, 1/2"). Dosya yoksa ya da okunamazsa boş.
+    func transcriptRecords(in folder: URL) -> [AnswerRecord] {
+        return (transcriptLines(in: folder) ?? []).compactMap { item -> AnswerRecord? in
+            guard let entry = item.entry, entry.other == 0 else { return nil }
+            return TranscriptLine.record(from: entry)
+        }
+    }
+
+    /// Aynı numaralı FARKLI soruların kayıtları ("Başka Bölüm 1 - 7. Soru / …"; bkz. `OtherSections`)
+    func otherRecords(in folder: URL) -> [AnswerRecord] {
+        return (transcriptLines(in: folder) ?? []).compactMap { item -> AnswerRecord? in
+            guard let entry = item.entry, entry.other > 0 else { return nil }
+            return TranscriptLine.record(from: entry)
         }
     }
 
     /// Soru yeniden okunup cevaplandıysa düz yazıdaki eski satırı yenisiyle değiştirir (aynı numaralı iki çelişen satır kalmasın); numaranın
-    /// satırı yoksa sona ekler. Dosya okunamazsa üzerine yazılmaz (önceki cevaplar kaybolmasın). Yazılamadıysa false.
+    /// satırı yoksa sona ekler. `other` > 0 ise başka bölüm kaydıdır: aynı sıradaki eski satırın yerine geçer, yoksa o numaranın son satırının
+    /// hemen altına eklenir. Dosya okunamazsa üzerine yazılmaz (önceki cevaplar kaybolmasın). Yazılamadıysa false.
     @discardableResult
-    func upsertTranscript(_ line: String, number: Int, in folder: URL) -> Bool {
+    func upsertTranscript(_ line: String, number: Int, other: Int = 0, in folder: URL) -> Bool {
         let url = folder.appendingPathComponent(AnswerLibrary.transcriptName)
         guard fileManager.fileExists(atPath: url.path) else { return appendTranscript(line, in: folder) }
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-        let prefix = "Soru \(number),"
-        let matches = lines.indices.filter { lines[$0].hasPrefix(prefix) }
-        guard let first = matches.first else { return appendTranscript(line, in: folder) }
-        lines[first] = line
-        for index in matches.dropFirst().reversed() { lines.remove(at: index) }
-        do {
-            try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
-            return true
-        } catch {
-            return false
+        guard let items = transcriptLines(in: folder) else { return false }
+        var lines = items.map { $0.line }
+        let matches = items.indices.filter { items[$0].entry?.number == number && items[$0].entry?.other == other }
+        if let first = matches.first {
+            lines[first] = line
+            for index in matches.dropFirst().reversed() { lines.remove(at: index) }
+            return writeTranscript(lines, in: folder)
         }
+        guard other > 0, let last = items.indices.last(where: { items[$0].entry?.number == number }) else { return appendTranscript(line, in: folder) }
+        lines.insert(line, at: last + 1)
+        return writeTranscript(lines, in: folder)
     }
 
-    /// "Son soruyu sil": numaranın düz yazıdaki satırı (varsa) silinir. Dosya yoksa ya da satır yoksa bir şey yapılmaz (true). Dosya okunamaz ya da
-    /// yazılamazsa false (üzerine yazılmaz; önceki cevaplar kaybolmasın).
+    /// "Son soruyu sil": numaranın düz yazıdaki satırı (varsa) silinir; başka bölüm kayıtlarına dokunulmaz. Dosya yoksa ya da satır yoksa bir şey
+    /// yapılmaz (true). Dosya okunamaz ya da yazılamazsa false (üzerine yazılmaz; önceki cevaplar kaybolmasın).
     @discardableResult
     func removeTranscript(number: Int, in folder: URL) -> Bool {
         let url = folder.appendingPathComponent(AnswerLibrary.transcriptName)
         guard fileManager.fileExists(atPath: url.path) else { return true }
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-        let prefix = "Soru \(number),"
-        let kept = lines.filter { !$0.hasPrefix(prefix) }
-        guard kept.count != lines.count else { return true }
-        do {
-            try (kept.isEmpty ? "" : kept.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
-            return true
-        } catch {
-            return false
-        }
+        guard let items = transcriptLines(in: folder) else { return false }
+        let kept = items.filter { !($0.entry?.number == number && $0.entry?.other == 0) }.map { $0.line }
+        guard kept.count != items.count else { return true }
+        return writeTranscript(kept, in: folder)
     }
 
     /// "Soru numarası düzelt": `folder` içindeki "soru_7.m4a" gibi dosyalar "soru_8.m4a" olur (uzantı korunur). Hedef numaranın eski dosyaları önce silinir.
@@ -333,25 +370,63 @@ struct AnswerLibrary {
         return true
     }
 
-    /// "Soru numarası düzelt": düz yazıdaki "Soru 7, …" satırı `line` ile (yeni numaralı) değiştirilir; yeni numaranın eski satırı (varsa) silinir. Satır
-    /// aynı yerde kalır. Eski numaranın satırı yoksa yeni satır sona eklenir. Dosya okunamaz ya da yazılamazsa false (üzerine yazılmaz).
+    /// "Soru numarası düzelt": düz yazıdaki eski numaralı satır `line` ile (yeni numaralı) değiştirilir; yeni numaranın eski satırı (varsa) silinir. Satır
+    /// aynı yerde kalır. Eski numaranın satırı yoksa yeni satır sona eklenir. Başka bölüm kayıtlarına dokunulmaz. Dosya okunamaz ya da yazılamazsa
+    /// false (üzerine yazılmaz).
     @discardableResult
     func renumberTranscript(from old: Int, to new: Int, line: String, in folder: URL) -> Bool {
         let url = folder.appendingPathComponent(AnswerLibrary.transcriptName)
         guard fileManager.fileExists(atPath: url.path) else { return appendTranscript(line, in: folder) }
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-        let oldPrefix = "Soru \(old),"
-        let newPrefix = "Soru \(new),"
-        lines.removeAll { $0.hasPrefix(newPrefix) }
-        if let index = lines.firstIndex(where: { $0.hasPrefix(oldPrefix) }) {
-            lines[index] = line
-            for extra in lines.indices.reversed() where extra != index && lines[extra].hasPrefix(oldPrefix) { lines.remove(at: extra) }
+        guard let all = transcriptLines(in: folder) else { return false }
+        let items = all.filter { !($0.entry?.number == new && $0.entry?.other == 0) }
+        var lines = items.map { $0.line }
+        let matches = items.indices.filter { items[$0].entry?.number == old && items[$0].entry?.other == 0 }
+        if let first = matches.first {
+            lines[first] = line
+            for index in matches.dropFirst().reversed() { lines.remove(at: index) }
         } else {
             lines.append(line)
         }
+        return writeTranscript(lines, in: folder)
+    }
+
+    // MARK: Soru izleri
+
+    /// Kayıtlı cevapların soru izleri ("soru_izleri.txt"; bkz. `QuestionTrace`): önceki kayıttan devam edilirken de aynı numaralı yeni cevabın aynı
+    /// soruya mı ait olduğu anlaşılabilsin. Anahtar: `traceKey`. Dosya yoksa ya da okunamazsa boş.
+    func traces(in folder: URL) -> [String: String] {
+        let url = folder.appendingPathComponent(AnswerLibrary.traceName)
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
+        var result: [String: String] = [:]
+        for raw in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            let line = String(raw)
+            guard let cut = line.firstIndex(of: "\t") else { continue }
+            result[String(line[line.startIndex..<cut])] = String(line[line.index(after: cut)...])
+        }
+        return result
+    }
+
+    static func traceKey(number: Int, other: Int) -> String {
+        return "\(number)#\(other)"
+    }
+
+    /// Bir kaydın izini yazar (boş iz kaydı siler). Yazılamazsa false; iz yardımcı bilgidir, cevabın kendisi etkilenmez.
+    @discardableResult
+    func saveTrace(_ trace: String, number: Int, other: Int, in folder: URL) -> Bool {
+        var all = traces(in: folder)
+        let key = AnswerLibrary.traceKey(number: number, other: other)
+        let value = trace.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ").trimmed
+        let wanted: String? = value.isEmpty ? nil : value
+        guard all[key] != wanted else { return true }
+        all[key] = wanted
+        let url = folder.appendingPathComponent(AnswerLibrary.traceName)
+        if all.isEmpty {
+            try? fileManager.removeItem(at: url)
+            return true
+        }
+        let text = all.keys.sorted().map { "\($0)\t\(all[$0] ?? "")" }.joined(separator: "\n") + "\n"
         do {
-            try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
+            try text.write(to: url, atomically: true, encoding: .utf8)
             return true
         } catch {
             return false

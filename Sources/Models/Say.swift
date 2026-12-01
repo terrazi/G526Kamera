@@ -91,6 +91,10 @@ enum Say {
     static func answerReplaced(_ number: Int) -> String {
         return "\(number) numaralı sorunun önceki cevabı yenisiyle değiştirildi."
     }
+    /// Başka bölüm kaydındaki aynı soru yeniden cevaplandı: o kaydın cevabı yenilendi
+    static func otherAnswerReplaced(_ number: Int, slot: Int) -> String {
+        return "\(number) numaralı sorunun başka bölüm \(slot) cevabı yenisiyle değiştirildi."
+    }
     /// Duyulan söz komuta benziyor ama anlaşılamadı: program anladığını sanıp susmaz, açıkça söyler ve tekrar ister
     static let commandNotUnderstood = "Komutu anlayamadım. Lütfen komutu bir kez daha söyleyin."
     static let commandHelp = "Yine anlayamadım. Cevapları tekrarla, son cevabı tekrarla, soruyu iptal et, soruyu atla, son soruyu sil ya da testi bitir diyebilirsiniz."

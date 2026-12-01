@@ -9,8 +9,16 @@ struct AnswerRecord: Identifiable, Equatable {
     let text: String
     /// Kulaklıktan okunan cümle
     let spoken: String
+    /// 0: bölümün kendi cevabı. 1…3: aynı numaralı FARKLI bir sorunun cevabı ("Başka Bölüm 1"; bkz. `OtherSections`)
+    var other: Int = 0
+    /// Soru izi: sorunun başı ve A şıkkının başı (bkz. `QuestionTrace`); Gemini vermediyse ya da eski kayıtsa boş
+    var trace: String = ""
 
     var id: Int { return number }
+    /// Aynı numaralı kayıtlarla karşılaştırılan cevap: şık ve metin (çözülemediyse okunan cümlenin numarasız kısmı)
+    var answerKey: String {
+        return option.isEmpty ? TranscriptLine.bare(spoken, number: number, other: other) : option + " " + text
+    }
 }
 
 /// Seslendirilecek metnin son düzeltmesi: değerin hemen önündeki eksi işareti "eksi" diye okunur ("-39" → "eksi 39", "-x + 3" → "eksi x + 3").
@@ -44,6 +52,8 @@ enum AnswerParser {
         var text: String
         /// Okunacak cümle: numara ve şık çözüldüyse düzenli "Soru N, Şık, Cevap", çözülemediyse temizlenmiş ham satır
         var spoken: String
+        /// Satırın sonundaki soru izi ("… || sorunun başı || A şıkkının başı"); yoksa boş. Okunmaz ve dosyaya yazılmaz (bkz. `QuestionTrace`)
+        var trace: String = ""
     }
 
     private static let separators: Set<Character> = [",", "-", "–", "—", "−", ":", ";"]
@@ -89,7 +99,16 @@ enum AnswerParser {
     }
 
     static func parse(_ raw: String) -> Parsed {
-        let line = firstLine(of: cleaned(raw))
+        // Soru izi cevap satırından ayrılır: cevabın kendisi "||" işaretine kadardır
+        let whole = firstLine(of: cleaned(raw))
+        guard let mark = whole.range(of: QuestionTrace.separator) else { return parseAnswer(whole) }
+        var parsed = parseAnswer(String(whole[whole.startIndex..<mark.lowerBound]).trimmed)
+        let pieces = QuestionTrace.parts(String(whole[mark.upperBound...]))
+        parsed.trace = QuestionTrace.make(stem: pieces.stem, option: pieces.option)
+        return parsed
+    }
+
+    private static func parseAnswer(_ line: String) -> Parsed {
         var number: Int?
         var rest = line
         if let head = line.range(of: "^\\s*(?:soru(?:\\s*(?:no|numara|numarası))?\\s*[:\\.\\-–—]?\\s*)?(\\d+)\\s*[\\.\\)]?(?:\\s*soru(?:su)?\\b)?", options: [.regularExpression, .caseInsensitive]) {
