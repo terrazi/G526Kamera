@@ -200,7 +200,7 @@ function render(s) {
   $('next').textContent = `(sıradaki soru: ${f.expected})`;
   const key = JSON.stringify(f.answers);
   if (key !== lastAnswers) { lastAnswers = key;
-    $('answers').innerHTML = f.answers.map(a => `<tr><td class="n">${a.number}</td><td class="o">${esc(a.option)}</td><td>${esc(a.text)}</td><td>${esc(a.origin)}</td><td class="muted">${esc(a.model)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Henüz cevap yok.</td></tr>'; }
+    $('answers').innerHTML = f.answers.map(a => `<tr><td class="n">${a.number}${a.other ? " · Başka Bölüm " + a.other : ""}</td><td class="o">${esc(a.option)}</td><td>${esc(a.text)}</td><td>${esc(a.origin)}</td><td class="muted">${esc(a.model)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Henüz cevap yok.</td></tr>'; }
   $('sessiondir').textContent = f.session_dir || ''; $('pdfname').textContent = f.last_pdf ? 'Son gönderilen: ' + f.last_pdf : '';
   $('localdir').textContent = 'Kullanılan klasör: ' + set.local_dir_effective;
   $('srcbox').style.display = set.use_sources ? 'block' : 'none';

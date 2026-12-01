@@ -168,7 +168,7 @@ def test_sik_sozcugu_beklenen_sozcuge_cevrilir():
 def test_eksi_isareti_cevapta_korunur_ve_eksi_diye_okunur():
     """ALES 2023/3 (26.11.2026): cevabı -39 ve -1/3 olan sorular "39" ve "1/3" diye yazılıp okundu; tire ayraç sanılıp atılıyordu."""
     from sk import answers as A, talk as T
-    assert A.parse("Soru 10, Ceyhan, -39") == {"number": 10, "option": "Ceyhan", "text": "-39", "spoken": "Soru 10, Ceyhan, -39"}
+    assert A.parse("Soru 10, Ceyhan, -39") == {"number": 10, "option": "Ceyhan", "text": "-39", "spoken": "Soru 10, Ceyhan, -39", "trace": ""}
     assert A.parse("Soru 11, Ceyhan,-1/3")["text"] == "-1/3" and A.parse("Soru 8, Adana, –0,4")["text"] == "-0,4"
     assert A.parse("Soru 12, Denizli -5")["text"] == "-5" and A.parse("Soru 9: Bursa: -√2")["text"] == "-√2"
     assert A.parse("Soru 3, -5")["spoken"] == "Soru 3, -5", "şıksız sorunun eksi cevabı"
@@ -455,7 +455,7 @@ def test_pdf_ile_soru_gonderilir_cevaplar_kaydedilir_ve_okunur(fake, settings, h
     assert [(a["number"], a["option"], a["origin"]) for a in state["answers"]] == [(1, "Adana", "pdf"), (2, "Denizli", "pdf"), (3, "Erzurum", "pdf")]
     assert speaker.said == ["PDF gönderiliyor.", "Soru 1, Adana, Bir", "Soru 2, Denizli, İki", "Soru 3, Erzurum, Üç", "Sıradaki soru 4."]
     saved = open(os.path.join(state["session_dir"], "cevaplar.txt"), encoding="utf-8").read()
-    assert "Soru 2, Denizli, İki" in saved
+    assert "2. Soru / Denizli / İki\t(pdf, " in saved, "dosyada satır soru numarasıyla başlar; okunan cümle değişmez"
     body = fake.bodies()[0]
     assert body["systemInstruction"]["parts"][0]["text"].startswith("Sen bir sınav okuyucu asistansın. Mesajda bir soru belgesi (PDF) var")
 
@@ -468,6 +468,94 @@ def test_pdf_ile_soru_gonderilir_cevaplar_kaydedilir_ve_okunur(fake, settings, h
     flow.wait(20)
     assert speaker.said == ["Soru 1, Adana, Bir", "Soru 2, Denizli, İki", "Soru 3, Erzurum, Üç", "Soru 4, Bursa, Dört"]
     assert flow.clear()[0] and flow.state()["answers"] == [] and flow.state()["expected"] == 1
+
+
+# ---------------------------------------------------------------- aynı numaralı sorular (4.5)
+ARILAR = "Arıların polen taşıması yüz milyon yıldır doğadaki || Arılar bal yapar"
+KESIR = "3/5 − 2/3 işleminin sonucu kaçtır || −4"
+FAKTORIYEL = "7!·5!·3! / 16! işleminin sonucu kaçtır || 1/2"
+AYNA = "İnsan sabah ayna karşısında giyeceğini seçerken aslında günün || Kıyafetin güzelliği"
+TANZIMAT = "Aşağıdakilerden hangisi Tanzimat dönemi yazarlarından biridir || Namık Kemal"
+
+
+def test_soru_izi_cevap_satirindan_ayrilir_ve_okunmaz():
+    from sk import answers as A
+    item = A.parse("Soru 4, Denizli, Örgütsel Davranış || Aşağıdakilerden hangisi yönetimin işlevlerinden biri değildir || Planlama")
+    assert (item["number"], item["option"], item["text"]) == (4, "Denizli", "Örgütsel Davranış")
+    assert item["spoken"] == "Soru 4, Denizli, Örgütsel Davranış", "iz okunmaz"
+    assert item["trace"] == "Aşağıdakilerden hangisi yönetimin işlevlerinden biri değildir || Planlama"
+    assert A.parse("Soru 4, Denizli, Örgütsel Davranış")["trace"] == ""
+    assert A.parse("Soru 10, Ceyhan, -39 || x gerçel sayısı için || -39")["text"] == "-39"
+    lines = A.parse_lines("Soru 1, Adana, A || Birinci sorunun başı || I\nSoru 2, Bursa, B || İkinci sorunun başı || II")
+    assert [l["spoken"] for l in lines] == ["Soru 1, Adana, A", "Soru 2, Bursa, B"]
+    assert [l["trace"] for l in lines] == ["Birinci sorunun başı || I", "İkinci sorunun başı || II"]
+    assert "SORU İZİ" in A.PAGE_SYSTEM and "SORU İZİ" in A.DOC_SYSTEM and A.PAGE_SYSTEM.startswith(A.PR.PAGE_SYSTEM)
+
+
+def test_ayni_soru_ile_farkli_soru_izden_ayirt_edilir():
+    from sk import answers as A
+    assert A.compare(AYNA, AYNA) == "same"
+    assert A.compare(AYNA, "İnsan sabah ayna karsisinda giyecegini secerken aslinda günün anlamını || Kiyafetin guzelligi ile") == "same"
+    assert A.compare(AYNA, "sabah ayna karşısında giyeceğini seçerken aslında günün") == "same", "başı kesik okunmuş, şık yazılmamış"
+    assert A.compare(KESIR, "(3/5) - (2/3) işleminin sonucu kaçtır? || -4") == "same", "formül farklı yazılmış"
+    assert A.compare(AYNA, ARILAR) == "different" and A.compare(KESIR, ARILAR) == "different"
+    assert A.compare(KESIR, FAKTORIYEL) == "different", "kalıp aynı (işleminin sonucu kaçtır) ama A şıkları farklı"
+    assert A.compare("", AYNA) is None and A.compare(AYNA, " || ") is None and A.compare("3", "3") is None
+    assert A.compare(AYNA, "İnsan sabah ayna karşısında bambaşka şeyler düşünür ve hiçbir") == "unsure"
+
+
+def test_yeni_cevabin_yeri_ayni_soruysa_ustune_farkliysa_baska_bolume():
+    from sk import answers as A
+    def known(other, trace, answer):
+        return {"other": other, "trace": trace, "answer": answer}
+    assert A.place(AYNA, "Ceyhan x", []) == (0, False)
+    # Kullanıcı 1.12.2026: "aynı soruyu ikinci defa okutup farklı cevap alırsa bunu eskisinin üzerine yazabilmeli"
+    assert A.place(AYNA, "Denizli başka", [known(0, AYNA, "Ceyhan x")]) == (0, True)
+    assert A.place(ARILAR, "Adana y", [known(0, AYNA, "Ceyhan x"), known(1, ARILAR, "Erzurum z")]) == (1, True)
+    # Farklı soru kaybolmaz: en çok üç başka bölüm
+    assert A.place(ARILAR, "Erzurum z", [known(0, AYNA, "Ceyhan x")]) == (1, False)
+    assert A.place(KESIR, "Bursa -2", [known(0, AYNA, "Ceyhan x"), known(1, ARILAR, "Erzurum z")]) == (2, False)
+    full = [known(0, AYNA, "Ceyhan x"), known(1, ARILAR, "Erzurum z"), known(2, KESIR, "Bursa -2")]
+    assert A.place(FAKTORIYEL, "Adana 1/2", full) == (3, False)
+    assert A.place(TANZIMAT, "Adana Namık Kemal", full + [known(3, FAKTORIYEL, "Adana 1/2")]) == (0, True), "üç sıra da dolu: eski davranış"
+    # İz yoksa eski davranış
+    assert A.place("", "Bursa y", [known(0, AYNA, "Ceyhan x")]) == (0, True)
+    assert A.place(ARILAR, "Bursa y", [known(0, "", "Ceyhan x")]) == (0, True)
+    # Kararsız: cevap aynıysa aynı soru, farklıysa ayrıca saklanır (hiçbir cevap kaybolmaz)
+    yarim = "İnsan sabah ayna karşısında bambaşka şeyler düşünür ve hiçbir"
+    assert A.place(yarim, "Ceyhan x", [known(0, AYNA, "Ceyhan x")]) == (0, True)
+    assert A.place(yarim, "Adana y", [known(0, AYNA, "Ceyhan x")]) == (1, False)
+
+
+def test_ayni_numarali_farkli_soru_baska_bolum_olarak_saklanir(fake, settings, home):
+    flow, speaker = make_flow(settings)
+    path = str(home / "sorular.pdf")
+    with open(path, "wb") as f:
+        f.write(pdf_bytes(1))
+    fake.answer("Soru 7, Bursa, 1/2 || %s\nSoru 9, Bursa, II || I. Araştırmada elde edilen bulgulara göre imparatorluğu yok || I" % KESIR)
+    ok, why = flow.send_pdf(path)
+    assert ok, why
+    flow.wait(20)
+    # İkinci gönderim: 7 başka bir soru (başka bölüm), 9 aynı soru ama cevabı değişti (üzerine yazılır)
+    fake.answer("Soru 7, Erzurum, Arıların polen taşıması || %s\n"
+                "Soru 9, Erzurum, V || I. Araştırmada elde edilen bulgulara göre, imparatorluğu yok olmaya || I" % ARILAR)
+    ok, why = flow.send_pdf(path)
+    assert ok, why
+    flow.wait(20)
+    fake.answer("Soru 7, Ceyhan, Kıyafetler anlam kazanır || %s" % AYNA)
+    ok, why = flow.send_pdf(path)
+    assert ok, why
+    flow.wait(20)
+    state = flow.state()
+    assert [(a["number"], a["other"], a["option"]) for a in state["answers"]] == [(7, 0, "Bursa"), (7, 1, "Erzurum"), (7, 2, "Ceyhan"), (9, 0, "Erzurum")]
+    assert "Soru 7, Erzurum, Arıların polen taşıması, başka bölüm 1" in speaker.said and "Soru 9, Erzurum, V" in speaker.said
+    saved = open(os.path.join(state["session_dir"], "cevaplar.txt"), encoding="utf-8").read().split("\n")
+    assert [line.split("\t")[0] for line in saved if line] == [
+        "7. Soru / Bursa / 1/2", "Başka Bölüm 1 - 7. Soru / Erzurum / Arıların polen taşıması",
+        "Başka Bölüm 2 - 7. Soru / Ceyhan / Kıyafetler anlam kazanır", "9. Soru / Erzurum / V"]
+    assert state["expected"] == 10
+    ok, why = flow.clear()
+    assert ok and flow.state()["answers"] == []
 
 
 def test_gemini_hatasi_ekrana_yazilir_ve_program_hazir_kalir(fake, settings, home):

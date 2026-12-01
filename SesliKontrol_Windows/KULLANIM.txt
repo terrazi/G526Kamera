@@ -1,4 +1,4 @@
-SESLI KONTROL - WINDOWS SURUMU 4.4
+SESLI KONTROL - WINDOWS SURUMU 4.5
 ==================================
 iPhone programinin son surumunun (885ddbc) Windows karsiligidir: ayni tarama duzeni, ayni Gemini talimati, ayni cevap
 bicimi (Soru N, sik sozcugu, cevap metni), ayni model sirasi ve "kaynaklara gore cevaplama".
@@ -41,6 +41,15 @@ DAHA DOGRU COZUM ICIN (4.1 ile geldi, Ayarlar > Gemini)
                            olunca her soru daha dikkatli cozulur. Parcalarin ucu birden sorulur, cevaplar belge sirasiyla
                            yazilir ve okunur. Bir parca cevaplanamazsa digerleri yine gelir; eksik sayfalar notlarda yazar.
   * Model basina bekleme : 240 saniyedir (yuksek dusunme duzeyi daha uzun surebilir).
+
+4.5 ILE GELENLER
+  * Ayni numarali sorular: ayni numarayla FARKLI bir soru gelirse (baska bolumun ayni numarali sorusu) eski cevap silinmez;
+                           yeni soru "Baska Bolum 1", "Baska Bolum 2", "Baska Bolum 3" diye ayrica saklanir (en cok uc tane).
+                           AYNI soru yeniden gonderilip farkli cevap alirsa yeni satir acilmaz, yeni cevap eskisinin uzerine yazilir.
+                           Program ayni soru olup olmadigini Gemini'nin her satirin sonuna yazdigi soru izinden (sorunun ilk
+                           sozcukleri ve A sikkinin basi) anlar; iz okunmaz ve dosyaya yazilmaz.
+  * cevaplar.txt bicimi  : satir soru numarasiyla baslar: "7. Soru / Bursa / 1/2". Baska bolum kaydi: "Baska Bolum 1 - 7. Soru /
+                           Erzurum / ...". Sesli okunan cumle degismedi ("Soru 7, Bursa, 1/2").
 
 4.4 ILE GELENLER
   * Isaret dizisi       : cevap bir isaret dizisiyse ("+, +, -": sayilarin isaretleri) bastaki ve sondaki eksi artik dusmuyor

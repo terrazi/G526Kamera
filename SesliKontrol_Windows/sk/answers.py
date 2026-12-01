@@ -2,6 +2,7 @@
 """Soruları Gemini'ye sorar ve cevap satırlarını ayrıştırır. iPhone programındaki AnswerService / AnswerParser'ın karşılığıdır:
 aynı talimat, aynı cevap biçimi ("Soru N, şık sözcüğü, cevap metni"), aynı model sırası ve kaynak deposu davranışı."""
 import re
+import unicodedata
 import time
 
 from . import gemini as G
@@ -30,6 +31,19 @@ DOC_SYSTEM = (
     "Doğru şıktan emin değilsen en olası şıkkı yaz.\n"
     "Belgede hiç soru yoksa başka hiçbir şey yazmadan yalnız şunu yaz: SORU YOK"
 )
+
+# Soru izi kuralı (iPhone'daki traceRule ile aynı): program aynı numarayla gelen iki cevabın aynı soruya mı, başka bölümün aynı numaralı
+# sorusuna mı ait olduğunu bu izle anlar (kullanıcı kararı 1.12.2026)
+TRACE_RULE = (
+    'SORU İZİ (zorunlu, yukarıdaki biçimin devamıdır): Her cevap satırının SONUNA, cevap metninden sonra, önce " || " yazıp sorunun '
+    "kitapçıkta soru numarasından hemen sonra basılı İLK SEKİZ SÖZCÜĞÜNÜ aynen yaz; sonra yine \" || \" yazıp A şıkkının ilk dört "
+    "sözcüğünü aynen yaz. Bu sözcükleri çözme, özetleme, düzeltme: sayfada nasıl basılıysa öyle yaz (soru bir formülle ya da sayıyla "
+    "başlıyorsa onu düz yazıyla yaz). Soru kökünü değil, numaradan hemen sonra gelen yazıyı yaz (soru bir paragrafla ya da numaralı "
+    "cümlelerle başlıyorsa onların başını). Bu bölüm kullanıcıya okunmaz; program aynı numaralı iki sorunun aynı soru olup olmadığını "
+    "bununla anlar. Örnek: Soru 4, Denizli, Örgütsel Davranış || Aşağıdakilerden hangisi yönetimin temel işlevlerinden biri değildir || Planlama"
+)
+PAGE_SYSTEM = PR.PAGE_SYSTEM + "\n\n" + TRACE_RULE
+DOC_SYSTEM = DOC_SYSTEM + "\n\n" + TRACE_RULE
 
 
 # Çözüm kuralları (2026-11-25): okuma talimatına eklenir. Neden: 30 soruluk ALES sayısal denemesinde model 13 soruyu aceleyle, işlem
@@ -180,8 +194,16 @@ def _answer_text(rest, cut):
 
 
 def parse(raw):
-    """Tek cevap satırı -> {"number","option","text","spoken"}"""
-    line = raw.translate(_JUNK).strip().split("\n")[0].strip()
+    """Tek cevap satırı -> {"number","option","text","spoken","trace"}. Satırın sonundaki soru izi ("… || sorunun başı || A şıkkının başı")
+    cevaptan ayrılır: okunmaz, yalnız aynı numaralı soruların karşılaştırılmasında kullanılır."""
+    whole = raw.translate(_JUNK).strip().split("\n")[0].strip()
+    head, mark, tail = whole.partition(TRACE_SEP)
+    item = _parse_answer(head.strip() if mark else whole)
+    item["trace"] = make_trace(*trace_parts(tail)) if mark else ""
+    return item
+
+
+def _parse_answer(line):
     number, rest = None, line
     m = _HEAD.match(line)
     if m:
@@ -232,6 +254,121 @@ def parse_lines(raw):
             seen.add(item["number"])
         out.append(item)
     return out
+
+
+# ----------------------------------------------------------------- aynı numaralı sorular
+# Kullanıcı kararları 1.12.2026 (iPhone'daki QuestionTrace / OtherSections / TranscriptLine ile aynı kurallar): aynı numarayla gelen cevap
+# AYNI soruya aitse eskisinin üzerine yazılır; FARKLI bir soruya aitse (başka bölümün aynı numaralı sorusu) kaybolmaz, "Başka Bölüm 1…3"
+# diye ayrıca saklanır. Karar soru iziyle (sorunun ilk sözcükleri ve A şıkkının başı) verilir; iz yoksa eski davranış geçerlidir.
+TRACE_SEP = "||"
+MIN_STEM = 4                    # bundan kısa soru başı karşılaştırılmaz
+GRAM = 3                        # benzerlik üç harflik öbeklerle ölçülür
+SAME_ABOVE, DIFFERENT_BELOW = 0.6, 0.3
+CONTAINED_ABOVE, CONTAINED_MIN, CONTAINED_BELOW = 0.85, 10, 0.45
+OPTION_DIFFERENT_BELOW, SHORT_OPTION = 0.3, 4
+OTHER_LIMIT = 3
+
+
+def trace_parts(trace):
+    pieces = [piece.strip() for piece in trace.split(TRACE_SEP)]
+    return pieces[0], (pieces[1] if len(pieces) > 1 else "")
+
+
+def make_trace(stem, option):
+    return stem if not option else "%s %s %s" % (stem, TRACE_SEP, option)
+
+
+def normalized(text):
+    """Karşılaştırma için sadeleştirme: küçük harf, Türkçe harfler ve işaretler düzleştirilir, yalnız harf ve rakam kalır."""
+    plain = unicodedata.normalize("NFKD", text.replace("ı", "i").replace("İ", "i"))
+    plain = "".join(ch for ch in plain if not unicodedata.combining(ch)).lower()
+    return "".join(ch for ch in plain if ch.isalnum())
+
+
+def likeness(a, b):
+    """Ortak üç harflik öbeklerin oranı: (iki metnin toplamına göre, kısa olana göre). Öbek boyundan kısa metinlerde birebir eşitlik."""
+    if len(a) < GRAM or len(b) < GRAM:
+        equal = 1.0 if (a and a == b) else 0.0
+        return equal, equal
+    counts = {}
+    for i in range(len(a) - GRAM + 1):
+        counts[a[i:i + GRAM]] = counts.get(a[i:i + GRAM], 0) + 1
+    shared = 0
+    for i in range(len(b) - GRAM + 1):
+        key = b[i:i + GRAM]
+        if counts.get(key, 0) > 0:
+            counts[key] -= 1
+            shared += 1
+    first, second = len(a) - GRAM + 1, len(b) - GRAM + 1
+    return 2.0 * shared / (first + second), float(shared) / min(first, second)
+
+
+def compare(a, b):
+    """İki iz aynı soruya mı ait: "same" / "different" / "unsure"; izlerden biri yoksa None."""
+    (stem_a, option_a), (stem_b, option_b) = trace_parts(a), trace_parts(b)
+    stem_a, stem_b, option_a, option_b = normalized(stem_a), normalized(stem_b), normalized(option_a), normalized(option_b)
+    if len(stem_a) < MIN_STEM or len(stem_b) < MIN_STEM:
+        return None
+    dice, contained = likeness(stem_a, stem_b)
+    option_differs = False
+    if option_a and option_b:
+        option_differs = (option_a != option_b) if min(len(option_a), len(option_b)) < SHORT_OPTION \
+            else likeness(option_a, option_b)[0] < OPTION_DIFFERENT_BELOW
+    if dice >= SAME_ABOVE or (contained >= CONTAINED_ABOVE and min(len(stem_a), len(stem_b)) >= CONTAINED_MIN):
+        return "different" if option_differs else "same"
+    if option_differs or (dice < DIFFERENT_BELOW and contained < CONTAINED_BELOW):
+        return "different"
+    return "unsure"
+
+
+def place(trace, answer, known):
+    """Yeni gelen cevabın yeri: (sıra, yeniliyor). Sıra 0 bölümün kendi cevabı, 1…3 başka bölüm kaydıdır.
+    `known`: bu numarayla kayıtlı cevaplar, her biri {"other", "trace", "answer"}."""
+    others = sorted((k for k in known if k["other"] > 0), key=lambda k: k["other"])
+    main = next((k for k in known if k["other"] == 0), None)
+
+    def verdict(item):
+        return compare(trace, item["trace"]) if trace and item["trace"] else None
+
+    def same_answer(item):
+        mine = normalized(answer)
+        return bool(mine) and mine == normalized(item["answer"])
+
+    match = next((k for k in others if verdict(k) == "same"), None)
+    if main is None:
+        return (match["other"], True) if match else (0, False)
+    judged = verdict(main)
+    if judged == "same":
+        return 0, True
+    if match:
+        return match["other"], True
+    if judged is None:
+        return 0, True                                       # iz yok: eski davranış
+    if judged == "unsure" and same_answer(main):
+        return 0, True
+    match = next((k for k in others if verdict(k) != "different" and same_answer(k)), None)
+    if match:
+        return match["other"], True
+    used = set(k["other"] for k in others)
+    for slot in range(1, OTHER_LIMIT + 1):
+        if slot not in used:
+            return slot, False
+    return 0, True                                           # üç sıra da dolu: eski davranış
+
+
+def other_title(slot):
+    return "Başka Bölüm %d" % slot
+
+
+def spoken_suffix(slot):
+    return ", başka bölüm %d" % slot
+
+
+def file_line(row):
+    """cevaplar.txt satırı: "7. Soru / Bursa / 1/2"; aynı numaralı başka soru: "Başka Bölüm 1 - 7. Soru / Erzurum / …"."""
+    head = other_title(row["other"]) + " - " if row.get("other") else ""
+    body = row["option"] + (" / " + row["text"] if row["text"] else "") if row["option"] else row.get("raw", "")
+    return head + "%d. Soru" % row["number"] + (" / " + body if body else "")
 
 
 # ----------------------------------------------------------------- model sırası

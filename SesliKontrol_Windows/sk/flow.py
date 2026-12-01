@@ -36,6 +36,7 @@ class Flow:
         self.error = ""
         self.notes = []
         self.answers = {}                   # numara -> kayıt
+        self.others = {}                    # (numara, sıra) -> aynı numaralı FARKLI sorunun kaydı ("Başka Bölüm 1…3")
         self.expected = 1                   # sıradaki soru
         self.last_origin = ""
         self.last_pdf = ""                  # son gönderilen PDF'in yolu
@@ -55,7 +56,7 @@ class Flow:
 
     def state(self):
         with self._lock:
-            rows = [self.answers[n] for n in sorted(self.answers)]
+            rows = self._rows()
             return {"phase": self.phase, "status": self.status, "error": self.error, "notes": list(self.notes),
                     "answers": rows, "expected": self.expected, "scan_left": self.scan_left, "scan_report": self.scan_report,
                     "session_dir": self.session_dir, "last_pdf": os.path.basename(self.last_pdf)}
@@ -151,7 +152,7 @@ class Flow:
     def repeat(self):
         """Bütün cevapları baştan okur."""
         with self._lock:
-            rows = [self.answers[n] for n in sorted(self.answers)]
+            rows = self._rows()
         if not rows:
             return False, "Okunacak cevap yok."
         return self._begin(self._read, rows, False)
@@ -161,7 +162,7 @@ class Flow:
         with self._lock:
             if self.busy:
                 return False, "Önce süren işlem bitmeli ya da durdurulmalı."
-            self.answers, self.expected, self.session_dir, self.error, self.notes = {}, 1, "", "", []
+            self.answers, self.others, self.expected, self.session_dir, self.error, self.notes = {}, {}, 1, "", "", []
             self.status = "Hazır. Yeni test."
         return True, ""
 
@@ -213,7 +214,7 @@ class Flow:
         self.last_pdf, self.last_origin = path, "kamera"
         self._say("Tarama bitti. Gönderiliyor.")
         text = A.page_text(self.expected, len(labels), labels, self.s["extra_instruction"])
-        self._ask(pdf, A.PR.PAGE_SYSTEM, text, os.path.basename(path), "kamera")
+        self._ask(pdf, A.PAGE_SYSTEM, text, os.path.basename(path), "kamera")
 
     # ---------------------------------------------------------------- PDF dosyası
     def _document(self, path, name):
@@ -310,25 +311,48 @@ class Flow:
         self._save_answers()
         self._read(rows, True)
 
+    def _rows(self):
+        """Bütün kayıtlar: numara sırasıyla, her numaranın başka bölüm kayıtları hemen ardında (kilit içinde çağrılır)."""
+        rows = list(self.answers.values()) + list(self.others.values())
+        return sorted(rows, key=lambda r: (r["number"], r["other"]))
+
     def _record(self, reply, origin):
         rows = []
         with self._lock:
             number = self.expected
             for item in reply.answers:
                 n = item["number"] if item["number"] is not None else number
-                row = {"number": n, "option": item["option"], "text": item["text"], "origin": origin, "model": reply.model,
-                       "time": time.strftime("%H:%M:%S"), "spoken": ("Soru %d, %s" % (n, item["option"]) + (", " + item["text"] if item["text"] else ""))
-                       if item["option"] else "Soru %d, %s" % (n, item["spoken"])}
-                self.answers[n] = row
+                spoken = ("Soru %d, %s" % (n, item["option"]) + (", " + item["text"] if item["text"] else "")) if item["option"] \
+                    else "Soru %d, %s" % (n, item["spoken"])
+                row = {"number": n, "other": 0, "option": item["option"], "text": item["text"], "raw": "" if item["option"] else item["spoken"],
+                       "origin": origin, "model": reply.model, "time": time.strftime("%H:%M:%S"), "spoken": spoken,
+                       "trace": item.get("trace", "")}
+                # Bu numaranın kayıtlı cevabı varsa: aynı soru mu (cevabı yenilenir), başka bölümün aynı numaralı sorusu mu (ayrıca saklanır)
+                known = [{"other": r["other"], "trace": r["trace"], "answer": self._answer_key(r)}
+                         for r in [self.answers.get(n)] + [self.others.get((n, k)) for k in range(1, A.OTHER_LIMIT + 1)] if r]
+                slot, replacing = A.place(row["trace"], self._answer_key(row), known)
+                if known:
+                    log("[akis] soru %d yeniden geldi: %s" % (n, "bolumun cevabi yenilendi" if slot == 0
+                                                             else "%s olarak %s" % (A.other_title(slot), "yenilendi" if replacing else "saklandi")))
+                if slot == 0:
+                    self.answers[n] = row
+                else:
+                    row["other"] = slot
+                    row["spoken"] = spoken + A.spoken_suffix(slot)
+                    self.others[(n, slot)] = row
                 rows.append(row)
                 number = n + 1
             self.expected = max(self.answers) + 1
         return rows
 
+    @staticmethod
+    def _answer_key(row):
+        return (row["option"] + " " + row["text"]) if row["option"] else row.get("raw", "")
+
     def _save_answers(self):
         try:
             with self._lock:
-                lines = ["%s\t(%s, %s, %s)" % (r["spoken"], r["origin"], r["model"], r["time"]) for _, r in sorted(self.answers.items())]
+                lines = ["%s\t(%s, %s, %s)" % (A.file_line(r), r["origin"], r["model"], r["time"]) for r in self._rows()]
             with open(os.path.join(self._folder(), "cevaplar.txt"), "w", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")
         except OSError as e:
