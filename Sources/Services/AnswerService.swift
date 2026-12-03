@@ -320,9 +320,9 @@ final class GeminiAnswerService: Answering {
                 : "\n\nBu mesajda sayfanın fotoğrafı var. Görüntülerdeki bütün soruları, her biri ayrı satırda cevapla."
         }
         if pages > 0, labels.count == pages, !labels.contains("") {
-            // Serbest tarama: kullanıcı kamerayı sayfaların üzerinde gezdirdi, her saniyenin en iyi karesi gönderilir (kullanıcı kararı 2026-12-03); etiket karenin çekildiği zaman aralığıdır
+            // Serbest tarama: kullanıcı kamerayı sayfaların üzerinde gezdirdi, saniyede bir ya da iki kare gönderilir (ayar; kullanıcı kararı 2026-12-03); etiket karenin çekildiği zaman aralığıdır
             let list = labels.enumerated().map { "\($0.offset + 1)) \($0.element)" }.joined(separator: "; ")
-            text += "\n\nÇekim serbest taramaydı: kullanıcı kamerayı kitapçık sayfalarının üzerinde yakından ve yavaşça gezdirdi, her saniyenin en net karesi seçildi (saniyede BİR kare); sayfanın tamamını gösteren kare yoktur. "
+            text += "\n\nÇekim serbest taramaydı: kullanıcı kamerayı kitapçık sayfalarının üzerinde yakından ve yavaşça gezdirdi, her saniyenin en net bir ya da iki karesi seçildi; sayfanın tamamını gösteren kare yoktur. "
                 + "Ardışık kareler birbirini büyük ölçüde örter: aynı satır birçok karede görünür. Her yeri en net ve bozuksuz göründüğü kareden oku; aynı soruyu ya da satırı birden çok kez sayma. Etiketinde \"(bozuk kare)\" ya da \"(bulanık kare)\" yazan kare zayıftır: yalnız başka karede olmayan yeri ondan oku. Sayfa çoğu zaman iki sütundur: sorular önce sol sütunda yukarıdan aşağı, sonra sağ sütunda akar. Bir soru birkaç kareye bölünmüşse parçaları ortak satırlardan birleştir ve soruyu bütün olarak çöz. "
                 + "PDF sayfalarının sırası ve programın verdiği etiketler: " + list + ". "
                 + "ETİKETLER YALNIZ İPUCUDUR, kesin değildir: kullanıcı parçaları sırasız ya da karışık göstermiş, bir parçayı atlamış ya da aynı yeri iki kez göstermiş olabilir; "

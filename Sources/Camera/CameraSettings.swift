@@ -37,6 +37,7 @@ final class CameraSettings: ObservableObject {
         static let accurateReading = "accurateReading"
         static let motionTracking = "motionTracking"
         static let thinFrames = "thinFrames"
+        static let sentPerSecond = "sentFramesPerSecond"
         static let pageVideoSeconds = "pageVideoSeconds"
         static let countdown = "countdown"
         static let pageSeries = "pageSeries"
@@ -140,6 +141,10 @@ final class CameraSettings: ObservableObject {
     /// Kare azaltma: serbest taramanın son seçiminde içeriği komşu temiz karede olan yarı bozuk kareler ve fazla tekrarlar gönderilmez
     /// (bkz. `SeriesPool.thinned`); kapalıyken geçerli karelerin hepsi gider
     @Published var thinFrames: Bool { didSet { defaults.set(thinFrames, forKey: Key.thinFrames) } }
+    /// Serbest taramada Gemini'ye saniyede kaç kare gider: 1 (varsayılan; her saniyenin en iyisi) ya da 2 (her yarım saniyenin en neti).
+    /// Kullanıcı kararı 2026-12-03: "1 ya da 2 kareyi kullanıcı değiştirebilsin ama default 1 kare olsun". Çekim iki değerde de aynıdır
+    @Published var sentPerSecond: Int { didSet { defaults.set(sentPerSecond, forKey: Key.sentPerSecond) } }
+    static let sentPerSecondRange = 1...2
     @Published var seriesGuidance: Bool {
         didSet {
             defaults.set(seriesGuidance, forKey: Key.seriesGuidance)
@@ -280,6 +285,7 @@ final class CameraSettings: ObservableObject {
         accurateReading = defaults.object(forKey: Key.accurateReading) as? Bool ?? true
         motionTracking = defaults.object(forKey: Key.motionTracking) as? Bool ?? true
         thinFrames = defaults.object(forKey: Key.thinFrames) as? Bool ?? true
+        sentPerSecond = (defaults.object(forKey: Key.sentPerSecond) as? Int) == 2 ? 2 : 1
 
         pageVideoSeconds = CameraSettings.clampSeconds(defaults.object(forKey: Key.pageVideoSeconds) as? Int,
                                                        range: VideoRecorder.pageSecondsRange, fallback: VideoRecorder.pageSegmentSeconds)

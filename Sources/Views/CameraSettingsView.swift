@@ -65,8 +65,14 @@ struct CameraSettingsSections: View {
             }
             Toggle("Çekim sırasında sesli geri sayım", isOn: $camera.countdown)
             Toggle("Toplu çekim (bir oturumda birçok sayfa, süre sınırlı)", isOn: $camera.pageSeries)
-            Stepper(value: $camera.seriesSeconds, in: CameraSettings.seriesSecondsRange, step: CameraSettings.seriesSecondsStep) {
-                Text("Oturum süresi \(camera.seriesSeconds) sn (en çok \(camera.seriesSeconds * 2) kare)")
+            Group {
+                Stepper(value: $camera.seriesSeconds, in: CameraSettings.seriesSecondsRange, step: CameraSettings.seriesSecondsStep) {
+                    Text("Oturum süresi \(camera.seriesSeconds) sn (en çok \(camera.seriesSeconds * camera.sentPerSecond) kare)")
+                }
+                Stepper(value: $camera.sentPerSecond, in: CameraSettings.sentPerSecondRange) {
+                    Text("Gemini'ye giden kare: saniyede \(camera.sentPerSecond)")
+                }
+                HelpRow("Gemini'ye giden kare (varsayılan saniyede 1; 1 ya da 2): serbest taramada çekim iki değerde de aynıdır, her yarım saniyenin en net karesi ölçülür. 1 seçiliyken her saniyenin iki adayından EN İYİSİ gönderilir (60 saniyede en çok 60 fotoğraf; PDF yarıya iner, yükleme kısalır). 2 seçiliyken ikisi de gönderilir (60 saniyede en çok 120 fotoğraf). Cevaplar eksik kalıyorsa 2'yi, yükleme uzun sürüyorsa 1'i seçin.")
             }
             Group {
                 Toggle("Otomatik zamanlı başlatma", isOn: $camera.autoStart)
@@ -159,7 +165,7 @@ struct CameraSettingsSections: View {
                 Toggle("Hareket takibi (serbest taramada)", isOn: $camera.motionTracking)
                 HelpRow("Açıkken (varsayılan) telefon ardışık kareleri birbirine hizalayıp kameranın ne hızla ve ne kadar kaydığını ölçer. Bu sürümde yalnız danışmandır: sayfa okunamadıysa ve kamera hızlı kaydırıldıysa bunu söyler (“kamera hızlı kaydırıldı, daha yavaş tarayın”); kamera 30 saniye boyunca aynı yerde kaldıysa “Kamera az kaydırıldı; sayfanın tamamı görünmemiş olabilir” der. Hiçbir kareyi elemez, hiçbir sayfayı kendi başına kötü saymaz; ölçümler günlüğe yazılır ve eşikler ilk çekimlere göre ayarlanacaktır. Cihazda denenmedi; yavaşlama olursa kapatın.")
                 Toggle("Benzer ve bozuk kareleri azalt (serbest taramada)", isOn: $camera.thinFrames)
-                HelpRow("Açıkken (varsayılan) taramanın sonunda iki tür kare Gemini'ye gönderilmez: (1) yarı bozuk (bloklaşmış) olup içeriği hemen önceki ya da sonraki temiz karede zaten bulunan kareler, (2) art arda gelen aynı içerikli karelerden en iyi ikisinin dışındakiler, (3) çok bulanık olup gösterdiği soru daha net karelerde de görülen kareler. Sınırlı bir ayıklamadır: yeni bir şık ya da soru numarası gösteren, yazısı az okunmuş ya da yakınında temiz karesi olmayan kareye dokunulmaz. PDF küçülür, yükleme kısalır. Cevaplar kötüleşirse kapatın; günlükte “kare azaltma” satırı kaç karenin gönderilmediğini yazar. Bu ayardan bağımsız olarak serbest taramada Gemini'ye her saniyeden yalnız EN İYİ kare gider (çekim değişmez: her yarım saniyenin en net karesi yine ölçülür, ikisinden iyisi gönderilir); 60 saniyelik taramada en çok 60 fotoğraf.")
+                HelpRow("Açıkken (varsayılan) taramanın sonunda iki tür kare Gemini'ye gönderilmez: (1) yarı bozuk (bloklaşmış) olup içeriği hemen önceki ya da sonraki temiz karede zaten bulunan kareler, (2) art arda gelen aynı içerikli karelerden en iyi ikisinin dışındakiler, (3) çok bulanık olup gösterdiği soru daha net karelerde de görülen kareler. Sınırlı bir ayıklamadır: yeni bir şık ya da soru numarası gösteren, yazısı az okunmuş ya da yakınında temiz karesi olmayan kareye dokunulmaz. PDF küçülür, yükleme kısalır. Cevaplar kötüleşirse kapatın; günlükte “kare azaltma” satırı kaç karenin gönderilmediğini yazar. Saniyede kaç karenin gideceği ayrı bir ayardır (“Gemini'ye giden kare”); bu azaltma ondan sonra uygulanır.")
             }
             Toggle("Uyarıları sesli söyle", isOn: $camera.guidanceVoice)
             Toggle("Kamera ve gönderim durumunu da söyle", isOn: $camera.statusNotices)

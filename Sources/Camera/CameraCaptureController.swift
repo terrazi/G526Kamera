@@ -1091,7 +1091,7 @@ final class CameraCaptureController: ObservableObject, CameraCapturing {
             },
             advisor: advisor,
             thin: settings.thinFrames,
-            onePerSecond: true,
+            onePerSecond: settings.sentPerSecond < 2,
             log: { tlog($0) })
         let rawBefore = pipeline.framesSeen
         collector.motion = tracker
@@ -1112,7 +1112,7 @@ final class CameraCaptureController: ObservableObject, CameraCapturing {
         var lostFor = 0
         var cutAt: Int?
         if let rhythm = rhythm {
-            tlog("[kamera] \(trial ? "deneme çekimi" : "toplu çekim") başladı: \(total) sn, SERBEST TARAMA: komut yok, her \(Int(rhythm.slotSeconds)) sn'de süre söylenir; saniyede 2 kare ölçülür (her yarım saniyenin en net karesi), Gemini'ye her saniyenin en iyisi gider: en çok \(pages * SeriesRhythm.framesPerSlot / 2) fotoğraf")
+            tlog("[kamera] \(trial ? "deneme çekimi" : "toplu çekim") başladı: \(total) sn, SERBEST TARAMA: komut yok, her \(Int(rhythm.slotSeconds)) sn'de süre söylenir; saniyede 2 kare ölçülür (her yarım saniyenin en net karesi), Gemini'ye saniyede \(settings.sentPerSecond < 2 ? 1 : 2) kare gider (ayar): en çok \(pages * SeriesRhythm.framesPerSlot / (settings.sentPerSecond < 2 ? 2 : 1)) fotoğraf")
             if let cue = rhythm.cue(at: 0, totalPages: pages) { sayRhythm(cue) }
         } else {
             tlog("[kamera] \(trial ? "deneme çekimi" : "toplu çekim") başladı: \(seconds) sn (konuşma ve titreşim yok; her kare ölçülür, \(SeriesSelection.window) sn'lik pencerelerin en iyisi yazı tanımadan geçer)")
@@ -1282,7 +1282,7 @@ final class CameraCaptureController: ObservableObject, CameraCapturing {
         let rawFrames = max(0, pipeline.framesSeen - rawBefore)
         tlog("[kamera] toplu çekim özeti: kameradan \(rawFrames) kare geldi (≈\(Int((Double(rawFrames) / elapsed).rounded()))/sn), \(stats.offered) kare ölçüldü (≈\(Int((Double(stats.offered) / elapsed).rounded()))/sn), \(stats.windows) pencere: \(stats.weak) tanesinin yazısı okunamadı (zayıf aday), \(stats.busySkipped) atlandı, \(stats.merged) tekrar birleşti, \(stats.kept) aday → \(outcome.items.count) fotoğraf (\(outcome.readable) tanesi okunan); yazı tanıma \(stats.read) kez çalıştı, \(stats.readFailed) kez çalışmadı; bozuk (bloklaşmış) kare \(stats.damagedFrames), tamamen bozuk pencere \(stats.damagedWindows), durgun anda alınan pencere \(stats.stillWindows); görülen soru numaraları: \(outcome.questionNumbers.map { String($0) }.joined(separator: ","))")
         if rhythm != nil {
-            tlog("[kamera] kare azaltma: \(settings.thinFrames ? "açık" : "kapalı"); daha net karede de görülen \(stats.thinnedBlurry) çok bulanık kare, içeriği komşu temiz karede olan \(stats.thinnedDirty) kirli kare ve \(stats.thinnedRepeats) fazla tekrar; saniyede bir kare kuralıyla \(stats.sparedPerSecond) kare gönderilmiyor")
+            tlog("[kamera] kare azaltma: \(settings.thinFrames ? "açık" : "kapalı"); daha net karede de görülen \(stats.thinnedBlurry) çok bulanık kare, içeriği komşu temiz karede olan \(stats.thinnedDirty) kirli kare ve \(stats.thinnedRepeats) fazla tekrar; saniyede \(settings.sentPerSecond < 2 ? "bir" : "iki") kare ayarıyla \(stats.sparedPerSecond) kare gönderilmiyor")
             tlog("[kamera] soru bütünlüğü: \(outcome.coverage.logText)")
             if !outcome.motionNote.isEmpty { tlog("[kamera] ardışık kare farkı: \(outcome.motionNote)") }
         }

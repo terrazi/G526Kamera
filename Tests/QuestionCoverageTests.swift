@@ -525,6 +525,17 @@ final class FrameThinningTests: XCTestCase {
         XCTAssertEqual(ids(outcome.items), [1], "Aynı yarım saniyede temiz an karesi alınır")
     }
 
+    /// Kullanıcı kararı 2026-12-03: saniyede 1 ya da 2 kare ayardan seçilir; varsayılan 1
+    func testOneFramePerSecondIsSentByDefaultAndTwoCanBeChosen() {
+        let defaults = UserDefaults(suiteName: "g526.testler.\(UUID().uuidString)")!
+        let settings = CameraSettings(defaults: defaults)
+        XCTAssertEqual(settings.sentPerSecond, 1)
+        settings.sentPerSecond = 2
+        XCTAssertEqual(CameraSettings(defaults: defaults).sentPerSecond, 2)
+        defaults.set(7, forKey: "sentFramesPerSecond")
+        XCTAssertEqual(CameraSettings(defaults: defaults).sentPerSecond, 1, "1 ve 2 dışındaki değer varsayılana döner")
+    }
+
     func testFrameThinningIsOnByDefaultAndCanBeTurnedOff() {
         let defaults = UserDefaults(suiteName: "g526.testler.\(UUID().uuidString)")!
         let settings = CameraSettings(defaults: defaults)

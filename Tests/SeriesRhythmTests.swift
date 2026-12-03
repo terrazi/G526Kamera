@@ -277,7 +277,7 @@ final class ScanPromptTests: XCTestCase {
         let text = GeminiAnswerService.pageText(expectedNumber: 1, hasVideo: false, extra: "", pages: 3, labels: labels)
         XCTAssertTrue(text.contains("1) 0–10. saniye, 1. kare; 2) 0–10. saniye, 2. kare; 3) 10–20. saniye, 1. kare"), text)
         XCTAssertTrue(text.contains("Çekim serbest taramaydı"))
-        XCTAssertTrue(text.contains("saniyede BİR kare"))
+        XCTAssertTrue(text.contains("her saniyenin en net bir ya da iki karesi seçildi"))
         XCTAssertTrue(text.contains("aynı soruyu ya da satırı birden çok kez sayma"))
         XCTAssertTrue(text.contains("ETİKETLER YALNIZ İPUCUDUR"), "Gemini etikete değil içeriğe güvenir")
         XCTAssertTrue(text.contains("içerikten bul"))
