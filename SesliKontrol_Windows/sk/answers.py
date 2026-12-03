@@ -260,7 +260,7 @@ def parse_lines(raw):
 # Kullanıcı kararları 1.12.2026 (iPhone'daki QuestionTrace / OtherSections / TranscriptLine ile aynı kurallar): aynı numarayla gelen cevap
 # AYNI soruya aitse eskisinin üzerine yazılır; FARKLI bir soruya aitse (başka bölümün aynı numaralı sorusu) kaybolmaz, "Başka Bölüm 1…3"
 # diye ayrıca saklanır. Karar soru iziyle (sorunun ilk sözcükleri ve A şıkkının başı) verilir; iz yoksa eski davranış geçerlidir.
-SLOW_PENALTY = 1800.0            # cevap vermeyen model bu kadar süre sona alınır (sn)
+SLOW_PENALTY = 300.0             # cevap vermeyen model bu kadar süre sona alınır (sn); kullanıcı kararı 3.12.2026: 5 dakika (önceki 30)
 TRACE_SEP = "||"
 MIN_STEM = 4                    # bundan kısa soru başı karşılaştırılmaz
 GRAM = 3                        # benzerlik üç harflik öbeklerle ölçülür

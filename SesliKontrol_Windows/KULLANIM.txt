@@ -1,4 +1,4 @@
-SESLI KONTROL - WINDOWS SURUMU 4.6
+SESLI KONTROL - WINDOWS SURUMU 4.7
 ==================================
 iPhone programinin son surumunun (885ddbc) Windows karsiligidir: ayni tarama duzeni, ayni Gemini talimati, ayni cevap
 bicimi (Soru N, sik sozcugu, cevap metni), ayni model sirasi ve "kaynaklara gore cevaplama".
@@ -42,13 +42,16 @@ DAHA DOGRU COZUM ICIN (4.1 ile geldi, Ayarlar > Gemini)
                            yazilir ve okunur. Bir parca cevaplanamazsa digerleri yine gelir; eksik sayfalar notlarda yazar.
   * Model basina bekleme : 240 saniyedir (yuksek dusunme duzeyi daha uzun surebilir).
 
+4.7 ILE GELENLER
+  * Sona alma suresi   : cevap vermeyen ya da 429 donduren model 30 dakika yerine 5 dakika sona alinir.
+
 4.6 ILE GELENLER
   * Bolum kaynaklari    : her dersin kaynagini ayri tutabilirsiniz. Kaynaklar klasorunun icine "1. Bolum", "2. Bolum" gibi
                            klasorler acip kitaplari oraya koyun ve "Dosyalari senkronize et"e basin: her klasor ayri bir depoya
                            yuklenir. Ayarlar > Gemini > "Kullanilacak bolum kaynagi"na bolum numarasini yazin: sorular yalniz o
                            bolumun kaynaklariyla (ve dogrudan Kaynaklar klasorunde duran ortak dosyalarla) sorulur. 0 yazarsaniz
                            yalniz ortak dosyalar kullanilir. Eski duzen (butun dosyalar dogrudan Kaynaklar klasorunde) aynen calisir.
-  * Cevap vermeyen model : suresinde cevap vermeyen ya da 429 (kota / hiz siniri) donduren model 30 dakika sona alinir; sonraki
+  * Cevap vermeyen model : suresinde cevap vermeyen ya da 429 (kota / hiz siniri) donduren model 5 dakika sona alinir; sonraki
                            gonderimlerde once cevap veren model denenir, ayni bekleme her gonderimde yinelenmez.
   * Gunluk               : her modelin kac saniyede ne dondurdugu ve hatalarda Google'in kendi aciklamasi gunluge yazilir.
 
