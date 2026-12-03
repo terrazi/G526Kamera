@@ -313,7 +313,7 @@ final class DetailedSolvingTests: XCTestCase {
         XCTAssertEqual(GeminiSupport.quotaKind(spend), .spend)
         XCTAssertEqual(GeminiSupport.quotaKind(GeminiSupport.quotaMessage(message: "Resource has been exhausted (e.g. check quota).", details: nil)), .unknown)
         XCTAssertEqual(Say.quotaHit(model: "Ücretli Gemini 4 Argon", kind: .spend),
-                       "Ücretli Gemini 4 Argon kota sınırına takıldı. Harcama hız sınırı; en geç on dakikada açılır. Bu model yarım saat sona alındı; önce öteki modeller denenecek.")
+                       "Ücretli Gemini 4 Argon kota sınırına takıldı. Harcama hız sınırı; en geç on dakikada açılır. Bu model beş dakika sona alındı; önce öteki modeller denenecek.")
         XCTAssertTrue(Say.quotaHit(model: "X", kind: .daily).contains("sabah 10 ile 11 arasında açılır"))
         XCTAssertTrue(Say.quotaHit(model: "X", kind: .minute).contains("bir iki dakika içinde açılır"))
         XCTAssertTrue(Say.quotaHit(model: "X", kind: .unknown).contains("Ne zaman açılacağı belli değil"))

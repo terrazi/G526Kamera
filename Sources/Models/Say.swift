@@ -247,7 +247,7 @@ enum Say {
         case .spend: when = "Harcama hız sınırı; en geç on dakikada açılır."
         case .unknown: when = "Ne zaman açılacağı belli değil."
         }
-        return "\(model) kota sınırına takıldı. \(when) Bu model yarım saat sona alındı; önce öteki modeller denenecek."
+        return "\(model) kota sınırına takıldı. \(when) Bu model beş dakika sona alındı; önce öteki modeller denenecek."
     }
     static let noKeyShort = "Gemini API anahtarı girilmemiş. Ayarlardan yapıştırın."
     /// Gemini kaynak deposuyla gelen isteği geri çevirdi (depo silinmiş ya da model dosya aramayı desteklemiyor): cevap kaynaksız alındı

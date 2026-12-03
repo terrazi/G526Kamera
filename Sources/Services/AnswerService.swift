@@ -414,8 +414,10 @@ final class GeminiAnswerService: Answering {
     /// 2026-12-03: üç ücretli model her taramada sırayla 240 + 150 + 150 sn beklendi, cevap ancak 10 dakika sonra dördüncü modelden geldi; ikinci
     /// taramada aynı bekleme yinelendi ve tarama cevapsız kaldı). Cevap veren profilin kaydı silinir.
     private var slowUntil: [String: Date] = [:]
-    /// Sona alma süresi: bu kadar sonra profil yeniden kendi sırasında denenir
-    static let slowPenalty: TimeInterval = 1800
+    /// Sona alma süresi: bu kadar sonra profil yeniden kendi sırasında denenir (kullanıcı kararı 2026-12-03: "yarım saat istemiyorum, 5 dakika yeterli")
+    static let slowPenalty: TimeInterval = 300
+    /// Kota anonsu model başına bu kadar sürede bir kez söylenir (model 5 dakikada bir yeniden denense de aynı cümle her seferinde yinelenmez)
+    static let quotaTellEvery: TimeInterval = 1800
 
     /// Dosya yolunun sırası: yuva sırası; yakın zamanda cevap vermeyen ya da kotası dolan profiller sona alınır (hepsi öyleyse sıra değişmez)
     func fileOrder(_ usable: [GeminiProfileInfo]) -> [GeminiProfileInfo] {
@@ -771,7 +773,7 @@ final class GeminiAnswerService: Answering {
                          + (error.timedOut ? "süre doldu" : (error.status > 0 ? "HTTP \(error.status)" : "hata")) + " (\(String(error.message.prefix(140))))")
                     if error.timedOut || error.status == 429 { slowUntil[profile.identity] = now().addingTimeInterval(GeminiAnswerService.slowPenalty) }
                     if slotOrder, error.status == 429, !profile.free, (quotaToldUntil[profile.identity] ?? .distantPast) <= now() {
-                        quotaToldUntil[profile.identity] = now().addingTimeInterval(GeminiAnswerService.slowPenalty)
+                        quotaToldUntil[profile.identity] = now().addingTimeInterval(GeminiAnswerService.quotaTellEvery)
                         onQuotaHit(profile, error)
                     }
                     if deepNow, error.timedOut {
