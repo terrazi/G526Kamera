@@ -87,7 +87,7 @@ final class GeminiAnswerService: Answering {
     /// Bu çalıştırmada kaynak depolu isteği geri çevrilen profiller (ör. model dosya aramayı desteklemiyor): her soruda boşuna denenmez.
     /// Yeni senkrondan sonra silinir (`sourcesChanged`)
     private var sourceRefused = Set<String>()
-    /// Ücretli bir profil sayfa isteğinde 429 (kota / hız sınırı) döndürdü: kullanıcıya sesli söylenir. Profil başına sona alma süresinde bir kez.
+    /// Ücretli bir profil 429 (kota / hız sınırı) döndürdü: kullanıcıya sesli söylenir. Profil başına `quotaTellEvery` süresinde bir kez.
     var onQuotaHit: (GeminiProfileInfo, GeminiError) -> Void = { _, _ in }
     private var quotaToldUntil: [String: Date] = [:]
 
@@ -772,7 +772,7 @@ final class GeminiAnswerService: Answering {
                     tlog("[gemini] \(profile.name) (\(profile.model)) \(Int(now().timeIntervalSince(began))) sn sonra cevapsız: "
                          + (error.timedOut ? "süre doldu" : (error.status > 0 ? "HTTP \(error.status)" : "hata")) + " (\(String(error.message.prefix(140))))")
                     if error.timedOut || error.status == 429 { slowUntil[profile.identity] = now().addingTimeInterval(GeminiAnswerService.slowPenalty) }
-                    if slotOrder, error.status == 429, !profile.free, (quotaToldUntil[profile.identity] ?? .distantPast) <= now() {
+                    if error.status == 429, !profile.free, (quotaToldUntil[profile.identity] ?? .distantPast) <= now() {
                         quotaToldUntil[profile.identity] = now().addingTimeInterval(GeminiAnswerService.quotaTellEvery)
                         onQuotaHit(profile, error)
                     }
