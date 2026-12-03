@@ -349,10 +349,15 @@ extension SessionViewModel {
         }
     }
 
-    /// Cevapsız kalmış, kendiliğinden yeniden gönderilebilecek tarama: deneme sınırını (`Timing.pendingSendAttempts`) aşmamış en eski sayfa çekimi.
-    /// Sınır aşıldıysa çekim bu testte bir daha gönderilmez (telefonda durur); yeni taramalar olağan düzende sürer.
+    /// Cevapsız kalmış, kendiliğinden yeniden gönderilebilecek tarama: EN AZ BİR KEZ gönderilip cevapsız kalmış ve deneme sınırını
+    /// (`Timing.pendingSendAttempts`) aşmamış en eski sayfa çekimi. Henüz hiç gönderilmemiş tarama (çekim yeni bitti; dinleme açılırken gönderilir,
+    /// bkz. `sendPendingShots`) cevapsız sayılmaz. Sınır aşıldıysa çekim bu testte bir daha gönderilmez (telefonda durur); yeni taramalar olağan düzende sürer.
     var autoResendShot: CapturedQuestion? {
-        return pendingShots.first { $0.isPage && (sendFailures[$0.id] ?? 0) < Timing.pendingSendAttempts }
+        return pendingShots.first { shot in
+            guard shot.isPage, shot.id != sendingShotID else { return false }
+            let failures = sendFailures[shot.id] ?? 0
+            return failures >= 1 && failures < Timing.pendingSendAttempts
+        }
     }
 
     // MARK: Kapı
