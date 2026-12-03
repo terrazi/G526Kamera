@@ -463,6 +463,37 @@ final class FrameThinningTests: XCTestCase {
         XCTAssertEqual(pool.thinReport(), SeriesPool.ThinReport())
     }
 
+    /// Kullanıcı kararı 2026-12-03: "saniyede 1 kare olsun, ama çekim değil gönderilen kare 1 olmalı, en iyisi gitmeli"
+    func testOnlyTheBestFrameOfEachSecondIsSent() {
+        var pool = SeriesPool()
+        pool.keepAll = true
+        pool.thinFrames = false
+        pool.onePerSecond = true
+        pool.origin = 100
+        pool.add(item(1, time: 100.1, words: words(1...40), chars: 300))
+        pool.add(item(2, time: 100.6, words: words(41...80), chars: 500))                      // aynı saniye, yazısı daha çok okunmuş: bu gider
+        pool.add(item(3, time: 101.2, words: words(81...120), options: "ABCDE", chars: 200))   // bütün şıkları gösteriyor: bu gider
+        pool.add(item(4, time: 101.7, words: words(121...160), options: "AB", chars: 900))     // daha çok harf ama şıkların üçü yok
+        pool.add(item(5, time: 102.4, words: words(161...200)))                                // saniyenin tek karesi
+        XCTAssertEqual(ids(pool.selected(minPages: 0)), [2, 3, 5])
+        XCTAssertEqual(pool.thinReport(), SeriesPool.ThinReport(dirty: 0, repeats: 0, blurry: 0, perSecond: 2))
+        pool.onePerSecond = false
+        XCTAssertEqual(ids(pool.selected(minPages: 0)), [1, 2, 3, 4, 5], "Kural kapalıyken her yarım saniyenin karesi gider")
+        XCTAssertEqual(pool.thinReport(), SeriesPool.ThinReport())
+    }
+
+    func testASoundFrameBeatsADamagedOrInvalidOneInTheSameSecond() {
+        var broken = item(1, time: 0.1, words: words(1...40), chars: 900)
+        broken.damaged = true
+        let sound = item(2, time: 0.6, words: words(1...40), chars: 100)
+        var blurry = item(3, time: 1.1, words: words(1...40), chars: 900)
+        blurry.problem = .blurry
+        let valid = item(4, time: 1.6, words: words(1...40), chars: 100)
+        let alone = item(5, time: 2.9, words: words(1...40), chars: 100)
+        XCTAssertEqual(ids(SeriesPool.bestPerSecond([broken, sound, blurry, valid, alone], origin: 0)), [2, 4, 5])
+        XCTAssertEqual(ids(SeriesPool.bestPerSecond([], origin: 0)), [])
+    }
+
     func testACleanerFrameBeatsASlightlySharperButBlockyOne() {
         XCTAssertEqual(SeriesSelection.cleanScore(sharpness: 500, blockiness: 1.0), 500, accuracy: 0.001, "Temiz karede netlik olduğu gibi kalır")
         XCTAssertGreaterThan(SeriesSelection.cleanScore(sharpness: 900, blockiness: 1.03), SeriesSelection.cleanScore(sharpness: 1200, blockiness: 1.20))

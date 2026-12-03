@@ -37,6 +37,10 @@ enum SeriesSelection {
     static let relativeFloor = 0.15
     /// Aynı anda en çok bu kadar pencere işlenir; yazı tanıma yetişemezse pencere atlanır (ısınmayı sınırlar)
     static let maxPending = 2
+    /// Serbest taramada Gemini'ye bu kadar saniyede BİR kare gider (kullanıcı kararı 2026-12-03: "çekim değil gönderilen kare 1 olmalı, en iyisi gitmeli").
+    /// Çekim değişmez: her yarım saniyenin en net karesi yine ölçülür ve yazı tanımadan geçer; gönderilirken her saniyenin iki adayından iyisi seçilir.
+    /// Gerçek günlük 2026-12-03: 60 sn'lik tarama 111 fotoğraf / 35 MB oldu, PDF 272 saniyede yüklenemedi
+    static let sendSeconds: TimeInterval = 1.0
 
     // Temiz an ve tekrar azaltma (kullanıcı kararı 2026-11-19: "tüm tekrarları atmak yerine azaltabiliriz")
 
@@ -370,6 +374,41 @@ struct SeriesPool {
         var repeats = 0
         /// Gösterdiği soru daha net karelerde de görülen çok bulanık kareler
         var blurry = 0
+        /// Saniyede bir kare kuralıyla gönderilmeyen kareler (aynı saniyenin daha iyi karesi gitti; bkz. `bestPerSecond`)
+        var perSecond = 0
+    }
+
+    /// Serbest taramada her saniyeden yalnız en iyi kare gönderilir (bkz. `SeriesSelection.sendSeconds`). Kapalıyken (testlerin varsayılanı) her yarım
+    /// saniyenin karesi gider
+    var onePerSecond = false
+    /// Saniyelerin sayılmaya başladığı an (çekimin başlangıcı)
+    var origin: TimeInterval = 0
+
+    /// İki kareden hangisi "daha iyi": önce sağlam olan, sonra geçerli olan, sonra ötekinin gösterdiği bütün şık harflerini ve soru numaralarını da
+    /// gösteren (soru parçası kaybolmasın), en son puanı yüksek olan (yazının değeri ve temizliği; bkz. `cleanRank`)
+    static func better(_ a: SeriesItem, than b: SeriesItem) -> Bool {
+        if a.damaged != b.damaged { return !a.damaged }
+        if (a.problem == nil) != (b.problem == nil) { return a.problem == nil }
+        let aCovers = coversMarks(a, b)
+        let bCovers = coversMarks(b, a)
+        if aCovers != bCovers { return aCovers }
+        return a.cleanRank > b.cleanRank
+    }
+
+    /// Zaman sırasıyla verilen karelerden her saniyenin (çekimin başından sayılır) en iyisi, zaman sırasıyla
+    static func bestPerSecond(_ list: [SeriesItem], origin: TimeInterval) -> [SeriesItem] {
+        var kept: [SeriesItem] = []
+        var current = Int.min
+        for item in list {
+            let second = Int(((item.time - origin) / SeriesSelection.sendSeconds).rounded(.down))
+            if second == current, let last = kept.last {
+                if better(item, than: last) { kept[kept.count - 1] = item }
+            } else {
+                kept.append(item)
+                current = second
+            }
+        }
+        return kept
     }
 
     /// Bu netliğin altındaki kare "çok bulanık"tır (bkz. `SeriesSelection.blurShare`); liste boşsa 0
@@ -514,17 +553,21 @@ struct SeriesPool {
     }
 
     /// Serbest taramada gönderilecek kareler (azaltmadan önce), zaman sırasıyla; `good`: aralarında geçerli kare var (yoksa eldekiler olduğu gibi gider)
-    private func freeScanList() -> (list: [SeriesItem], good: Bool) {
+    private func freeScanList() -> (list: [SeriesItem], good: Bool, spared: Int) {
         let good = items.filter { !$0.damaged && $0.problem == nil }
-        let kept = good.isEmpty ? items : good
-        return (list: kept.sorted { $0.time < $1.time }, good: !good.isEmpty)
+        let kept = (good.isEmpty ? items : good).sorted { $0.time < $1.time }
+        // Saniyede bir kare: azaltmadan ÖNCE uygulanır (azaltma komşu karelere bakar; gönderilmeyecek kare komşu sayılmasın)
+        let list = onePerSecond ? SeriesPool.bestPerSecond(kept, origin: origin) : kept
+        return (list: list, good: !good.isEmpty, spared: kept.count - list.count)
     }
 
     /// Serbest taramanın son seçiminde kaç kare azaltıldı (günlük için); azaltma kapalıysa ya da klasik seçimde sıfır
     func thinReport() -> ThinReport {
-        guard keepAll, thinFrames else { return ThinReport() }
+        guard keepAll else { return ThinReport() }
         let free = freeScanList()
-        return free.good ? SeriesPool.thinned(free.list).report : ThinReport()
+        var report = thinFrames && free.good ? SeriesPool.thinned(free.list).report : ThinReport()
+        report.perSecond = free.spared
+        return report
     }
 
     /// Aynı görünüm: ikisinin de yazısı okunduysa kelime örtüşmesi; değilse kare imzalarının farkı. (İmza tek başına yetmez: iki farklı yazılı sayfa
@@ -701,6 +744,8 @@ final class SeriesCollector {
         var thinnedDirty = 0
         var thinnedRepeats = 0
         var thinnedBlurry = 0
+        /// Saniyede bir kare kuralıyla gönderilmeyen kareler (bkz. `SeriesPool.bestPerSecond`)
+        var sparedPerSecond = 0
     }
 
     struct Outcome {
@@ -769,7 +814,7 @@ final class SeriesCollector {
     private let minPages: Int
 
     init(start: TimeInterval, maxPending: Int = SeriesSelection.maxPending, minPages: Int = SeriesSelection.minPages, rhythm: SeriesRhythm? = nil, clock: RhythmClock? = nil,
-         reader: @escaping Reader, renderer: @escaping Renderer, coverage: Coverage? = nil, advisor: Advisor? = nil, thin: Bool = true,
+         reader: @escaping Reader, renderer: @escaping Renderer, coverage: Coverage? = nil, advisor: Advisor? = nil, thin: Bool = true, onePerSecond: Bool = false,
          log: @escaping (String) -> Void = { _ in }) {
         self.start = start
         // Ritimde her dilimin kazananı gerekir: yazı tanıma yetişemese de dilim atlanmaz (dilimler 4 sn arayla kapanır, kuyruk birikmez)
@@ -785,6 +830,8 @@ final class SeriesCollector {
         self.log = log
         pool.keepAll = clock != nil
         pool.thinFrames = thin
+        pool.onePerSecond = onePerSecond
+        pool.origin = start
     }
 
     /// Analiz edilmiş bir kare (analiz kuyruğundan çağrılır; hızlı döner)
@@ -1009,6 +1056,7 @@ final class SeriesCollector {
         result.thinnedDirty = thinning.dirty
         result.thinnedRepeats = thinning.repeats
         result.thinnedBlurry = thinning.blurry
+        result.sparedPerSecond = thinning.perSecond
         let seen = numbers.sorted()
         // Yazı tanıma hiç çalışmadıysa (read == 0) teşhis konmaz: pencere sayısı 0 kalır
         var diagnosis = CaptureDiagnosis(windows: result.read, readableWindows: result.readable,

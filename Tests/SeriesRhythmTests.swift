@@ -96,7 +96,7 @@ final class ScanCollectorTests: XCTestCase {
         return pb!
     }
 
-    private func collector(_ t0: Double, clock: RhythmClock? = nil) -> SeriesCollector {
+    private func collector(_ t0: Double, clock: RhythmClock? = nil, onePerSecond: Bool = false) -> SeriesCollector {
         return SeriesCollector(start: t0, clock: clock ?? RhythmClock(pages: 6),
                                reader: { buffer in
                                    let id = CVPixelBufferGetWidth(buffer) - 8
@@ -106,7 +106,23 @@ final class ScanCollectorTests: XCTestCase {
                                    t.words = Set(["aynı", "sayfa", "kelimeleri", "burada"])   // hepsi AYNI yazı: klasik seçim bunları tek kare yapardı
                                    return t
                                },
-                               renderer: { buffer in (data: Data([UInt8(CVPixelBufferGetWidth(buffer) - 8)]), width: 1920, height: 1080) })
+                               renderer: { buffer in (data: Data([UInt8(CVPixelBufferGetWidth(buffer) - 8)]), width: 1920, height: 1080) },
+                               onePerSecond: onePerSecond)
+    }
+
+    /// Kullanıcı kararı 2026-12-03: çekim değişmez (her yarım saniyenin en neti yine ölçülür), Gemini'ye her saniyenin en iyi karesi gider
+    func testOnlyTheBetterFrameOfEachSecondIsSentWhenOnePerSecondIsOn() async {
+        let t0 = 5500.0
+        let c = collector(t0, onePerSecond: true)
+        c.offer(buffer: buffer(id: 51), time: t0 + 0.1, sharpness: 100, signature: signature)
+        c.offer(buffer: buffer(id: 52), time: t0 + 0.3, sharpness: 200, signature: signature)   // ilk yarım saniyenin en neti
+        c.offer(buffer: buffer(id: 53), time: t0 + 0.6, sharpness: 100, signature: signature)   // aynı saniyenin ikinci yarısı: daha az net
+        c.offer(buffer: buffer(id: 54), time: t0 + 1.2, sharpness: 100, signature: signature)
+        c.offer(buffer: buffer(id: 55), time: t0 + 10.2, sharpness: 100, signature: signature)
+        let outcome = await c.finish()
+        XCTAssertEqual(outcome.items.map { $0.jpeg.first }, [52, 54, 55], "Her saniyeden yalnız en iyi kare gider")
+        XCTAssertEqual(outcome.stats.sparedPerSecond, 1)
+        XCTAssertEqual(outcome.labels, ["0–10. saniye, 1. kare", "0–10. saniye, 3. kare", "10–20. saniye, 1. kare"])
     }
 
     private let signature = [UInt8](repeating: 100, count: 576)
@@ -261,7 +277,7 @@ final class ScanPromptTests: XCTestCase {
         let text = GeminiAnswerService.pageText(expectedNumber: 1, hasVideo: false, extra: "", pages: 3, labels: labels)
         XCTAssertTrue(text.contains("1) 0–10. saniye, 1. kare; 2) 0–10. saniye, 2. kare; 3) 10–20. saniye, 1. kare"), text)
         XCTAssertTrue(text.contains("Çekim serbest taramaydı"))
-        XCTAssertTrue(text.contains("saniyede İKİ kare"))
+        XCTAssertTrue(text.contains("saniyede BİR kare"))
         XCTAssertTrue(text.contains("aynı soruyu ya da satırı birden çok kez sayma"))
         XCTAssertTrue(text.contains("ETİKETLER YALNIZ İPUCUDUR"), "Gemini etikete değil içeriğe güvenir")
         XCTAssertTrue(text.contains("içerikten bul"))
