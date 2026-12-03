@@ -92,6 +92,19 @@ enum GeminiSupport {
         return ["error": ["message": String(flat.prefix(200))]]
     }
 
+    /// Kota hatasının türü: ne zaman açılacağı buna göre söylenir (bkz. `Say.quotaHit`)
+    enum QuotaKind: Equatable {
+        case daily, minute, spend, unknown
+    }
+
+    /// `quotaMessage` ile üretilmiş açıklamadan kota türü
+    static func quotaKind(_ message: String) -> QuotaKind {
+        if message.contains("günlük kotası") { return .daily }
+        if message.contains("Dakikalık") { return .minute }
+        if message.contains("Harcama hız sınırı") { return .spend }
+        return .unknown
+    }
+
     /// 429 (kota / hız sınırı) için hangi sınırın aşıldığını ve ne yapılacağını söyleyen mesaj.
     /// Google'ın ayrıntıları: details[].violations[].quotaId / quotaMetric ve "Please retry in 12s".
     static func quotaMessage(message: String, details: [[String: Any]]?) -> String {
@@ -127,6 +140,9 @@ enum GeminiSupport {
             text = "Dakikalık token sınırı aşıldı\(limit): gönderilen belgeler çok yer tutuyor. Yaklaşık \(waitSeconds) saniye bekleyin ya da belge sayısını azaltın."
         } else if blob.contains("perminute") {
             text = "Dakikalık istek sınırı aşıldı\(limit). Yaklaşık \(waitSeconds) saniye bekleyip yeniden deneyin."
+        } else if blob.contains("spend") {
+            // Harcamaya bağlı hız sınırı (Google'ın belgesi: kayan 10 dakikalık pencerede harcama sınırı; aşılınca 429 döner)
+            text = "Harcama hız sınırı aşıldı\(limit): son on dakikadaki harcama sınırı geçti. En geç on dakika sonra yeniden deneyin."
         } else {
             let waitText = wait > 0 ? " Yaklaşık \(wait) saniye sonra yeniden deneyin." : ""
             text = "Kota ya da hız sınırı aşıldı\(limit)." + waitText + " Ücretsiz katmanda sınırlar düşüktür."

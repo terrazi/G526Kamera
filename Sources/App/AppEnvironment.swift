@@ -101,6 +101,10 @@ final class AppEnvironment: ObservableObject {
             sourceSync.noteRejection(key: profile.key, status: error.status, message: error.message)
             session?.warn("kaynak", Say.sourceRejected)
         }
+        // Ücretli model kota / hız sınırına takılırsa (429) kulaklıktan söylenir: hangi sınır, ne zaman açılır (kullanıcı isteği 2026-12-03)
+        answering.onQuotaHit = { [weak session] profile, error in
+            session?.noteQuotaHit(model: profile.name, message: error.message)
+        }
         self.settings = settings
         self.camera = camera
         self.cameraController = cameraController

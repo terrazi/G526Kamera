@@ -284,6 +284,41 @@ final class DetailedSolvingTests: XCTestCase {
         XCTAssertEqual(answering.fileOrder(testProfiles(count: 2)()).map { $0.slot }, [1, 2], "Cevap veren model sona alınmış olmaktan çıkar")
     }
 
+    /// Kullanıcı isteği 2026-12-03: ücretli model kota sınırına takılınca kulaklıktan söylensin (hangi sınır, ne zaman açılır)
+    func testAPaidModelsQuotaRefusalIsReportedOnce() async throws {
+        let profiles: () -> [GeminiProfileInfo] = {
+            [GeminiProfileInfo(slot: 1, name: "Ücretli Gemini 4 Argon", model: "gemini-4-argon", key: "AIza-TEST", free: false),
+             GeminiProfileInfo(slot: 2, name: "Gemini 3.5 Flash-Lite", model: "gemini-3.5-flash-lite", key: "AIza-TEST", free: true)]
+        }
+        let answering = GeminiAnswerService(profiles: profiles, captureLimit: 0.2, makeClient: fakeProfileClient)
+        var told: [String] = []
+        answering.onQuotaHit = { profile, error in told.append("\(profile.name) \(error.status)") }
+        queue([refusal(429, "Resource has been exhausted (e.g. check quota)."), ok("Soru 1, Adana, Bir")])
+        _ = try await answering.answerPage(capture: FakeCamera.page(1, photos: 3), expectedNumber: 1)
+        XCTAssertEqual(told, ["Ücretli Gemini 4 Argon 429"])
+        // Ücretsiz modelin 429'u söylenmez (ücretsiz katmanda olağandır); ücretli model yeniden 429 verse de süresi dolmadan yinelenmez
+        FakeGeminiProtocol.reset()
+        queue([refusal(429, "Resource has been exhausted (e.g. check quota)."), refusal(429, "Resource has been exhausted (e.g. check quota)."),
+               ok("Soru 2, Bursa, İki"), ok("Soru 2, Bursa, İki")])
+        _ = try? await answering.answerPage(capture: FakeCamera.page(2, photos: 3), expectedNumber: 2)
+        XCTAssertEqual(told, ["Ücretli Gemini 4 Argon 429"], "\(told)")
+    }
+
+    func testTheQuotaSentenceSaysWhichLimitAndWhenItOpens() {
+        let daily = GeminiSupport.quotaMessage(message: "Quota exceeded", details: [["violations": [["quotaId": "GenerateRequestsPerDayPerProjectPerModel"]]]])
+        XCTAssertEqual(GeminiSupport.quotaKind(daily), .daily)
+        let minute = GeminiSupport.quotaMessage(message: "Quota exceeded", details: [["violations": [["quotaId": "GenerateContentInputTokensPerModelPerMinute"]]]])
+        XCTAssertEqual(GeminiSupport.quotaKind(minute), .minute)
+        let spend = GeminiSupport.quotaMessage(message: "You have exceeded your spend-based rate limit.", details: nil)
+        XCTAssertEqual(GeminiSupport.quotaKind(spend), .spend)
+        XCTAssertEqual(GeminiSupport.quotaKind(GeminiSupport.quotaMessage(message: "Resource has been exhausted (e.g. check quota).", details: nil)), .unknown)
+        XCTAssertEqual(Say.quotaHit(model: "Ücretli Gemini 4 Argon", kind: .spend),
+                       "Ücretli Gemini 4 Argon kota sınırına takıldı. Harcama hız sınırı; en geç on dakikada açılır. Bu model yarım saat sona alındı; önce öteki modeller denenecek.")
+        XCTAssertTrue(Say.quotaHit(model: "X", kind: .daily).contains("sabah 10 ile 11 arasında açılır"))
+        XCTAssertTrue(Say.quotaHit(model: "X", kind: .minute).contains("bir iki dakika içinde açılır"))
+        XCTAssertTrue(Say.quotaHit(model: "X", kind: .unknown).contains("Ne zaman açılacağı belli değil"))
+    }
+
     func testGooglesOwnErrorTextIsKeptForTheLog() {
         let violation: [String: Any] = ["quotaId": "GenerateContentInputTokensPerModelPerMinute", "quotaMetric": "input_token_count"]
         let detail: [String: Any] = ["reason": "RATE_LIMIT_EXCEEDED", "violations": [violation]]

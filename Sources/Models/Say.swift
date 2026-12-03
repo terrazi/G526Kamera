@@ -238,6 +238,17 @@ enum Say {
     static let micRepairing = "Mikrofon sorunu var. Test duraklatıldı, mikrofon yeniden kuruluyor."
     /// Cevap diğer modeller yanıt vermeyince ÜCRETLİ modelden geldi (para harcandı); söylenen tek cümle budur
     static let paidModelUsed = "Ücretli modelden cevaplandı."
+    /// Ücretli bir model kota / hız sınırına takıldı (kullanıcı isteği 2026-12-03: sesli söylensin): sınırın türü ve ne zaman açılacağı
+    static func quotaHit(model: String, kind: GeminiSupport.QuotaKind) -> String {
+        let when: String
+        switch kind {
+        case .daily: when = "Günlük sınır doldu; Türkiye saatiyle sabah 10 ile 11 arasında açılır."
+        case .minute: when = "Dakikalık sınır; bir iki dakika içinde açılır."
+        case .spend: when = "Harcama hız sınırı; en geç on dakikada açılır."
+        case .unknown: when = "Ne zaman açılacağı belli değil."
+        }
+        return "\(model) kota sınırına takıldı. \(when) Bu model yarım saat sona alındı; önce öteki modeller denenecek."
+    }
     static let noKeyShort = "Gemini API anahtarı girilmemiş. Ayarlardan yapıştırın."
     /// Gemini kaynak deposuyla gelen isteği geri çevirdi (depo silinmiş ya da model dosya aramayı desteklemiyor): cevap kaynaksız alındı
     static let sourceRejected = "Gemini kaynak deposunu kabul etmedi; cevap kaynaksız verildi. Test bitince Ayarlar, Gemini bölümünden dosyaları senkronize edin."

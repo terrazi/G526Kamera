@@ -83,6 +83,19 @@ extension SessionViewModel {
         }
     }
 
+    /// Ücretli bir model kota / hız sınırına takıldı (kullanıcı isteği 2026-12-03): kırmızı kutuya yazılır ve kulaklıktan söylenir. Cevap beklenirken
+    /// hemen söylenir (kullanıcı beklemenin nedenini o anda duysun); o anda başka bir anons çalıyorsa sıraya girer.
+    func noteQuotaHit(model: String, message: String) {
+        let text = Say.quotaHit(model: model, kind: GeminiSupport.quotaKind(message))
+        tlog("[gemini] kota anonsu: \(text)")
+        warn("kota", text)   // sessiz uyarı: sesi aşağıda verilir
+        if phase == .answering, voiceTask == nil, !interruptionActive {
+            speakProgress(text)
+        } else {
+            announce(text)
+        }
+    }
+
     // MARK: Kesinti sonrası devam
 
     /// Kesinti (onarım, donanım beklemesi) başlarken hangi aşamadan geldiği not edilir; dinlemeye dönünce (ya da oturum bitince) unutulur

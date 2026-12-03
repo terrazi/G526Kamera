@@ -781,7 +781,7 @@ final class SessionViewModel: ObservableObject {
 
     /// Kulaklıktan zaten başka yerde söylenen ("start": Kontrol başarısız, "cevap": Gemini hatası) ya da kulaklıktan söylenemeyen
     /// ("ses": okuma hatası) uyarılar ayrıca söylenmez
-    private static let silentWarnings: Set<String> = ["start", "cevap", "ses", "kapanma", "gozcu", "yedek", "numara", "duyulan"]
+    private static let silentWarnings: Set<String> = ["start", "cevap", "ses", "kapanma", "gozcu", "yedek", "numara", "duyulan", "kota"]
 
     /// Uyarıyı ekrana yazar; yeni ya da değişmişse kulaklıktan da söyler (`announce`)
     func warn(_ id: String, _ text: String) {
