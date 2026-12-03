@@ -39,7 +39,10 @@ extension SessionViewModel {
         // Kesinti (kulaklık, arama, onarım) soruyu söylerken ya da bekleyen çekimi gönderirken gelirse soru kaybolmaz: onarımdan sonra yeniden sorulur
         guard !Task.isCancelled else { offerCamera = true; return }
         // Telefonda bekleyen çekim varsa önce o gönderilir; gönderim kendi akışıyla (cevap, sıradaki soru) devam eder, burada yeniden sorulmaz
-        if !cameraWaiting, !again, resendablePending != nil, await sendPendingShots() { return }
+        // Otomatik zamanlı taramada cevapsız kalan tarama burada kendiliğinden gönderilmez (kullanıcı kararı 2026-12-03): önce yeni tarama için
+        // süre verilir, evrak gösterilmezse yeniden gönderilir (bkz. `autoStartGap`, `autoResend`)
+        let autoWindow = autoMode && autoSequential && autoResendShot != nil
+        if !cameraWaiting, !again, !autoWindow, resendablePending != nil, await sendPendingShots() { return }
         // Bekleyenlerin hepsi gönderilip cevapları alındı: bir kez söylenir, sonra canlı sorulara dönülür
         if !again, drainActive, resendablePending == nil {
             drainActive = false

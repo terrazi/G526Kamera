@@ -155,7 +155,9 @@ final class GeminiAnswerService: Answering {
     static func withSources(_ object: [String: Any], store: String) -> [String: Any] {
         var out = object
         var tools = (out["tools"] as? [[String: Any]]) ?? []
-        tools.append(["file_search": ["file_search_store_names": [store]]])
+        // Birden çok depo (ortak + bölümün deposu) tek metinde, virgülle ayrılmış gelir
+        let names = store.components(separatedBy: SourceRules.storeSeparator).map { $0.trimmed }.filter { !$0.isEmpty }
+        tools.append(["file_search": ["file_search_store_names": names]])
         out["tools"] = tools
         var system = (out["systemInstruction"] as? [String: Any]) ?? [:]
         var parts = (system["parts"] as? [[String: Any]]) ?? []
@@ -405,6 +407,20 @@ final class GeminiAnswerService: Answering {
     /// Bu profiller bu zamana kadar sona bırakılır (kotası doldu / cevap vermedi): her soruda boşuna beklenmesin. Anahtar profilin kimliğidir (yuva değil):
     /// kullanıcı sırayı değiştirse de dinlenme kendi profilinde kalır
     private var restingUntil: [String: Date] = [:]
+    /// Sayfa (dosya) isteğinde süresinde cevap vermeyen ya da 429 (kota / hız sınırı) döndüren profiller bu zamana kadar SONA alınır (gerçek sınama
+    /// 2026-12-03: üç ücretli model her taramada sırayla 240 + 150 + 150 sn beklendi, cevap ancak 10 dakika sonra dördüncü modelden geldi; ikinci
+    /// taramada aynı bekleme yinelendi ve tarama cevapsız kaldı). Cevap veren profilin kaydı silinir.
+    private var slowUntil: [String: Date] = [:]
+    /// Sona alma süresi: bu kadar sonra profil yeniden kendi sırasında denenir
+    static let slowPenalty: TimeInterval = 1800
+
+    /// Dosya yolunun sırası: yuva sırası; yakın zamanda cevap vermeyen ya da kotası dolan profiller sona alınır (hepsi öyleyse sıra değişmez)
+    func fileOrder(_ usable: [GeminiProfileInfo]) -> [GeminiProfileInfo] {
+        let t = now()
+        let fine = usable.filter { (slowUntil[$0.identity] ?? .distantPast) <= t }
+        let slow = usable.filter { (slowUntil[$0.identity] ?? .distantPast) > t }
+        return fine.isEmpty ? usable : fine + slow
+    }
 
     init(profiles: @escaping () -> [GeminiProfileInfo],
          limit: TimeInterval = GeminiAnswerService.perModelLimit,
@@ -662,8 +678,12 @@ final class GeminiAnswerService: Answering {
         let solve = solveRulesEnabled()
         if solve { tlog("[gemini] çözüm kuralları eklendi") }
         if deep { tlog("[gemini] yüksek düşünme düzeyi isteniyor; model başına bekleme \(Int(limit)) sn") }
-        var active = slotOrder ? usable : order(usable)
-        if slotOrder { tlog("[gemini] dosya yolu: modeller yuva sırasıyla denenecek (\(usable.map { $0.name }.joined(separator: " → ")))") }
+        var active = slotOrder ? fileOrder(usable) : order(usable)
+        if slotOrder {
+            let moved = active.map { $0.identity } != usable.map { $0.identity }
+            tlog("[gemini] dosya yolu: modeller yuva sırasıyla denenecek (\(active.map { $0.name }.joined(separator: " → ")))"
+                 + (moved ? "; yakın zamanda cevap vermeyen ya da kotası dolan modeller sona alındı" : ""))
+        }
         var lastError = GeminiError("Gemini cevap vermedi.", .error)
         var trail: [String] = []
         var failedNames: [String] = []
@@ -682,6 +702,7 @@ final class GeminiAnswerService: Answering {
             var again: [GeminiProfileInfo] = []
             for profile in active {
                 let wait = (deepNow ? limit : (usualLimit ?? limit)) * factor
+                let began = now()
                 do {
                     let client = makeClient(profile)
                     // Sunucu hatasında yeniden deneme ve uzun bekleme yok: hemen sıradakine geçilir; yeniden deneme turlarla yapılır
@@ -727,8 +748,9 @@ final class GeminiAnswerService: Answering {
                     if parsedList.isEmpty { throw GeminiError("Gemini cevap satırı vermedi.", .empty) }
                     if store != nil { tlog("[kaynak] \(GeminiSupport.sourceUseText(GeminiSupport.sourceUse(from: object)))") }
                     restingUntil[profile.identity] = nil
+                    slowUntil[profile.identity] = nil
                     // Günlükte yalnız model adı görünürse aynı modeli kullanan iki profil (ücretsiz / ücretli anahtar) ayırt edilemiyor: profil de yazılır
-                    tlog("[gemini] cevap \(profile.slot). sıradaki profilden geldi: \(profile.name) (\(profile.model), \(profile.free ? "ücretsiz" : "ücretli") anahtar)")
+                    tlog("[gemini] cevap \(profile.slot). sıradaki profilden geldi: \(profile.name) (\(profile.model), \(profile.free ? "ücretsiz" : "ücretli") anahtar), \(Int(now().timeIntervalSince(began))) sn sürdü")
                     let note = trail.isEmpty ? "" : "Cevap \(profile.name) modelinden geldi: " + trail.joined(separator: " ")
                     let spokenNote = (!profile.free && failedFree) ? Say.paidModelUsed : ""
                     return parsedList.map { parsed in
@@ -741,6 +763,10 @@ final class GeminiAnswerService: Answering {
                     failedNames.append(profile.name)
                     if profile.free { failedFree = true }
                     lastError = error
+                    // Her denemenin ne kadar sürdüğü ve nasıl bittiği günlüğe yazılır (hangi modelin neden cevap vermediği tek günlükten anlaşılsın)
+                    tlog("[gemini] \(profile.name) (\(profile.model)) \(Int(now().timeIntervalSince(began))) sn sonra cevapsız: "
+                         + (error.timedOut ? "süre doldu" : (error.status > 0 ? "HTTP \(error.status)" : "hata")) + " (\(String(error.message.prefix(140))))")
+                    if error.timedOut || error.status == 429 { slowUntil[profile.identity] = now().addingTimeInterval(GeminiAnswerService.slowPenalty) }
                     if deepNow, error.timedOut {
                         deepNow = false
                         tlog("[gemini] yüksek düşünme düzeyiyle \(profile.name) süresinde cevap vermedi: kalan denemeler modelin kendi düşünme düzeyiyle ve olağan süreyle yapılacak")

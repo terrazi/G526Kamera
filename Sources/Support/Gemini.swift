@@ -63,6 +63,24 @@ enum GeminiSupport {
 
     /// Hata yanıtının gövdesinden hata nesnesi. JSON değilse (aradaki proxy / güvenlik duvarı HTML sayfası döndürmüş olabilir)
     /// etiketleri atılmış kısa metin "message" olarak konur; böylece nedeni görülebilir.
+    /// Google'ın hata cevabındaki ham açıklama: durum adı, mesaj ve ayrıntılardaki neden / kota adları (günlük için; en çok 400 karakter)
+    static func rawError(_ json: [String: Any]) -> String {
+        guard let error = json["error"] as? [String: Any] else { return "" }
+        var parts: [String] = []
+        if let status = error["status"] as? String, !status.isEmpty { parts.append(status) }
+        if let message = error["message"] as? String, !message.trimmed.isEmpty {
+            parts.append(message.split(whereSeparator: { $0.isNewline }).joined(separator: " "))
+        }
+        for detail in (error["details"] as? [[String: Any]]) ?? [] {
+            if let reason = detail["reason"] as? String, !reason.isEmpty { parts.append("neden: \(reason)") }
+            for violation in (detail["violations"] as? [[String: Any]]) ?? [] {
+                let names = ["quotaId", "quotaMetric"].compactMap { violation[$0] as? String }.filter { !$0.isEmpty }
+                if !names.isEmpty { parts.append("kota: " + names.joined(separator: " ")) }
+            }
+        }
+        return String(parts.joined(separator: " | ").prefix(400))
+    }
+
     static func errorObject(from data: Data) -> [String: Any] {
         if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], !obj.isEmpty { return obj }
         var text = String(decoding: data, as: UTF8.self)
@@ -479,6 +497,9 @@ final class GeminiClient {
             let (kind, message) = GeminiSupport.describeError(status: status, json: GeminiSupport.errorObject(from: data),
                                                              model: overrideModel ?? model)
             tlog("[gemini] HTTP \(status) (\(path.split(separator: "?").first.map(String.init) ?? path)): \(message)")
+            // Google'ın kendi açıklaması da yazılır (gerçek sınama 2026-12-03: 429'un hangi sınırdan geldiği günlükten anlaşılamadı)
+            let raw = GeminiSupport.rawError(GeminiSupport.errorObject(from: data))
+            if !raw.isEmpty { tlog("[gemini] Google'ın açıklaması: \(raw)") }
             throw GeminiError(message, kind, status: status)
         }
     }

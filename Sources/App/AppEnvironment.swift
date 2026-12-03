@@ -66,7 +66,7 @@ final class AppEnvironment: ObservableObject {
         answering.deepThinkingEnabled = { settings.deepThinking }
         // Kaynaklara göre cevaplama (Ayarlar > Gemini): seçenek kapalıyken depo adı verilmez, istekler eskisi gibi gider
         let sourceSync = SourceSync(settings: settings, root: { folderStore.resolution().url })
-        answering.sourceStore = { profile in sourceSync.store(forKey: profile.key) }
+        answering.sourceStore = { profile in sourceSync.requestStore(forKey: profile.key) }
         sourceSync.onChange = { [weak answering] in answering?.sourcesChanged() }
         var deps = SessionDependencies(route: route,
                                        listener: listener,
@@ -93,6 +93,8 @@ final class AppEnvironment: ObservableObject {
         deps.sources = { sourceSync.readiness() }
         let session = SessionViewModel(settings: settings, deps: deps, camera: camera)
         sourceSync.sessionActive = { [weak session] in session?.phase.isRunning ?? false }
+        // Bölümlü sınavda isteğe ortak deponun yanında yalnız o anki bölümün deposu eklenir (kullanıcı isteği 2026-12-03)
+        sourceSync.currentSection = { [weak session] in session?.sectionIndex ?? 0 }
         // Gemini kaynak deposunu geri çevirirse (depo silinmiş, model dosya aramayı desteklemiyor) cevap kaynaksız alınır; kullanıcı kırmızı
         // kutuda ve kulaklıktan öğrenir, durum satırına nedeni yazılır
         answering.onSourceRejected = { [weak session] profile, error in

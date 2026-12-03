@@ -253,6 +253,46 @@ final class DetailedSolvingTests: XCTestCase {
         XCTAssertNotEqual(urls.first, urls.last, "Sıradaki modele geçildi")
     }
 
+    /// Gerçek sınama 2026-12-03: üç ücretli model her taramada sırayla beklendi (240 + 150 + 150 sn), cevap 10 dakika sonra dördüncü modelden geldi;
+    /// ikinci taramada aynı bekleme yinelendi. Süresinde cevap vermeyen model sonraki taramalarda sona alınır
+    func testAModelThatDidNotAnswerInTimeGoesLastOnTheNextScan() async throws {
+        let answering = GeminiAnswerService(profiles: testProfiles(count: 2), captureLimit: 0.2, makeClient: fakeProfileClient)
+        var stalled = FakeGeminiProtocol.Reply()
+        stalled.stall = true
+        queue([stalled, ok("Soru 1, Adana, Bir")])
+        _ = try await answering.answerPage(capture: FakeCamera.page(1, photos: 3), expectedNumber: 1)
+        let first = sentURLs()
+        XCTAssertEqual(first.count, 2, "İlk taramada önce birinci model beklendi, cevap ikinciden geldi")
+        XCTAssertEqual(answering.fileOrder(testProfiles(count: 2)()).map { $0.slot }, [2, 1], "Cevap vermeyen model sona alındı")
+        FakeGeminiProtocol.reset()
+        queue([ok("Soru 2, Bursa, İki")])
+        let replies = try await answering.answerPage(capture: FakeCamera.page(2, photos: 3), expectedNumber: 2)
+        XCTAssertEqual(replies.first?.option, "Bursa")
+        XCTAssertEqual(sentURLs(), [first[1]], "İkinci taramada istek doğrudan az önce cevap veren modele gitti; öteki beklenmedi")
+    }
+
+    func testAModelThatReturned429AlsoGoesLastAndComesBackWhenItAnswers() async throws {
+        let answering = GeminiAnswerService(profiles: testProfiles(count: 2), captureLimit: 0.2, makeClient: fakeProfileClient)
+        queue([refusal(429, "Resource has been exhausted (e.g. check quota)."), ok("Soru 1, Adana, Bir")])
+        _ = try await answering.answerPage(capture: FakeCamera.page(1, photos: 3), expectedNumber: 1)
+        XCTAssertEqual(answering.fileOrder(testProfiles(count: 2)()).map { $0.slot }, [2, 1], "Kota / hız sınırı döndüren model sona alındı")
+        // İkinci model de cevap vermezse sıra birinciye gelir; o cevap verince yeniden kendi yerine döner
+        FakeGeminiProtocol.reset()
+        queue([refusal(429, "Resource has been exhausted (e.g. check quota)."), ok("Soru 2, Bursa, İki")])
+        let replies = try await answering.answerPage(capture: FakeCamera.page(2, photos: 3), expectedNumber: 2)
+        XCTAssertEqual(replies.first?.option, "Bursa")
+        XCTAssertEqual(answering.fileOrder(testProfiles(count: 2)()).map { $0.slot }, [1, 2], "Cevap veren model sona alınmış olmaktan çıkar")
+    }
+
+    func testGooglesOwnErrorTextIsKeptForTheLog() {
+        let violation: [String: Any] = ["quotaId": "GenerateContentInputTokensPerModelPerMinute", "quotaMetric": "input_token_count"]
+        let detail: [String: Any] = ["reason": "RATE_LIMIT_EXCEEDED", "violations": [violation]]
+        let error: [String: Any] = ["code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded\nfor the project", "details": [detail]]
+        XCTAssertEqual(GeminiSupport.rawError(["error": error]),
+                       "RESOURCE_EXHAUSTED | Quota exceeded for the project | neden: RATE_LIMIT_EXCEEDED | kota: GenerateContentInputTokensPerModelPerMinute input_token_count")
+        XCTAssertEqual(GeminiSupport.rawError([:]), "")
+    }
+
     /// Günlük 26.11.2026: yüksek düşünme düzeyiyle model 120 saniye veri göndermedi; ağ katmanı isteği kendi 120 saniyelik sınırıyla kesti ("-1001"),
     /// hata "internete ulaşılamadı" sayıldı, sıradaki modele geçilmedi. Ağ katmanının sınırı isteğe verilen süreden kısa olamaz
     func testTheNetworkLayerNeverGivesUpBeforeTheTimeGivenToTheRequest() {

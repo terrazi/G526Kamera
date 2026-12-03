@@ -87,6 +87,64 @@ enum SourceRules {
     /// Google'ın dosya başına sınırı: 100 MB (sayfa sınırı yoktur)
     static let maxBytes = 100_000_000
 
+    // MARK: Bölüm kaynakları
+    // Kullanıcı isteği 2026-12-03: sekiz dersin kaynağı tek depoda duruyordu; her sınav bölümünün soruları yalnız o bölümün kaynaklarıyla
+    // sorulsun. "Kaynaklar" klasörünün içindeki "1. Bölüm", "2. Bölüm"… klasörlerinin her biri ayrı bir depoya yüklenir; doğrudan "Kaynaklar"
+    // klasörüne konan dosyalar bütün bölümler için ortaktır (eski düzen aynen çalışır).
+
+    /// Bölüm numarası en çok bu olabilir (klasör adındaki başka sayılar, örneğin yıl, bölüm sayılmasın)
+    static let maxSection = 20
+    /// İstekte birden çok depo adı tek metinde taşınır ("fileSearchStores/a,fileSearchStores/b"); depo adlarında virgül olmaz
+    static let storeSeparator = ","
+
+    /// Programın açtığı bölüm klasörünün adı: "1. Bölüm"
+    static func sectionFolderName(_ section: Int) -> String {
+        return "\(section). Bölüm"
+    }
+
+    /// Bölümün Gemini'deki deposunun görünen adı; 0 ortak depodur
+    static func storeTitle(section: Int) -> String {
+        return section > 0 ? "\(storeTitle) - Bölüm \(section)" : storeTitle
+    }
+
+    /// Klasör adından bölüm numarası: addaki ilk sayı ("1. Bölüm", "Bölüm 2", "3 - Halk Edebiyatı"). Sayı yoksa ya da 1…`maxSection` dışındaysa nil.
+    static func sectionNumber(folder name: String) -> Int? {
+        var digits = ""
+        for character in name {
+            if character.isASCII, character.isNumber {
+                digits.append(character)
+            } else if !digits.isEmpty {
+                break
+            }
+        }
+        guard let number = Int(digits), (1...maxSection).contains(number) else { return nil }
+        return number
+    }
+
+    /// "Kaynaklar" klasörünün bölüm klasörleri (bölüm sırasıyla) ve kullanılmayacak alt klasörler (nedeniyle). Aynı bölüm için iki klasör
+    /// varsa ada göre ilki kullanılır.
+    static func sectionFolders(_ dir: URL, fileManager: FileManager = .default) -> (folders: [(section: Int, url: URL)], skipped: [String]) {
+        let keys: [URLResourceKey] = [.isDirectoryKey]
+        let items = (try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
+        let sorted = items.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        var folders: [(section: Int, url: URL)] = []
+        var skipped: [String] = []
+        for item in sorted {
+            guard (try? item.resourceValues(forKeys: Set(keys)))?.isDirectory == true else { continue }
+            let name = item.lastPathComponent
+            guard let section = sectionNumber(folder: name) else {
+                skipped.append("\(name) klasörü: adında bölüm numarası yok (“\(sectionFolderName(1))” gibi olmalı)")
+                continue
+            }
+            guard !folders.contains(where: { $0.section == section }) else {
+                skipped.append("\(name) klasörü: \(section). bölüm için ikinci klasör")
+                continue
+            }
+            folders.append((section: section, url: item))
+        }
+        return (folders.sorted { $0.section < $1.section }, skipped)
+    }
+
     /// Desteklenen dosya türleri: uzantı → MIME türü
     static let mimeTypes: [String: String] = [
         "pdf": "application/pdf",

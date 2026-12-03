@@ -195,7 +195,10 @@ extension SessionViewModel {
         }
         // Son aşama (kullanıcı kararı 2026-11-26): sona gelindi ama eksik soru var. Eksikler söylenir ve okutulmaları için süre verilir; süre dolduysa
         // bölüm / sınav eksikleriyle tamamlanır
-        if autoClosing {
+        // Cevapsız kalmış tarama varsa (kullanıcı kararı 2026-12-03) son aşamaya girilmez: önce onun için süre verilir ya da yeniden gönderilir;
+        // cevapları gelince eksik sayımı yeniden yapılır
+        let resend = autoSequential && autoResendShot != nil
+        if autoClosing, !resend {
             if auto.closingExpired {
                 await autoFinishExam(reachedEnd: true)
             } else {
@@ -238,20 +241,42 @@ extension SessionViewModel {
         let next = autoAsked
         auto.unreadSince = nil
         auto.missed = 0
-        guard await speakNotice(autoGapSentence(next: next)) else {
+        // Önceki tarama cevapsız kaldıysa (kullanıcı kararı 2026-12-03) yeni tarama kendiliğinden başlamaz: süre içinde evrak gösterilirse başlar,
+        // gösterilmezse cevapsız tarama yeniden gönderilir (bkz. `autoTick`)
+        let resend = autoResendShot != nil
+        if resend, cameraSettings.stayOnWifi, !deps.camera.phoneHasWiFiAddress {
+            // "Wi-Fi'de kal" düzeninde telefon kameranın ağından düşmüş (gerçek sınama 2026-12-03: kamera cevap beklenirken koptu): evrak gösterilemez,
+            // pencere açılmaz. Cevapsız tarama hemen yeniden gönderilir (gönderim kamerayı gerektirmez); kamera bağlantısı cevaptan sonraki adımda onarılır
+            tlog("[otomatik] önceki tarama cevapsız ve telefon kameranın ağında değil: bekleme penceresi açılmadan yeniden gönderiliyor")
+            await autoResend()
+            return
+        }
+        auto.resendWindow = resend
+        guard await speakNotice(resend ? Say.autoGapResend(seconds: AutoStart.gapSeconds) : autoGapSentence(next: next)) else {
             offerCamera = true
             return
         }
         let started = deps.now()
         auto.promptedAt = started
         auto.latestAt = started.addingTimeInterval(TimeInterval(AutoStart.gapSeconds - AutoStart.questionCountdown))
-        tlog("[otomatik] cevaplar okundu: yeni tarama \(AutoStart.gapSeconds) sn sonra başlayacak (sıradaki yeni soru \(next)); kamera açılıyor")
+        if resend {
+            tlog("[otomatik] önceki tarama cevapsız: \(AutoStart.gapSeconds) sn içinde evrak gösterilirse yeni tarama başlar, gösterilmezse yeniden gönderilir; kamera açılıyor")
+        } else {
+            tlog("[otomatik] cevaplar okundu: yeni tarama \(AutoStart.gapSeconds) sn sonra başlayacak (sıradaki yeni soru \(next)); kamera açılıyor")
+        }
         guard await prepareSeriesCamera() else { return }
         guard !Task.isCancelled, phase == .answering else {
             offerCamera = true
             return
         }
         let waited = deps.now().timeIntervalSince(started)
+        if resend {
+            // Pencere kamera hazır olunca işlemeye başlar: kameraya geçiş uzun sürdüyse kullanıcının evrak gösterme süresi kısalmasın
+            auto.promptedAt = deps.now()
+            beginListening(mode: .cameraChoice)
+            if phase == .listening { statusNote = "Evrak gösterilirse tarama başlar; gösterilmezse önceki tarama yeniden gönderilir" }
+            return
+        }
         if let due = auto.latestAt, deps.now() < due {
             beginListening(mode: .cameraChoice)
             if phase == .listening { statusNote = "Yeni tarama birazdan başlayacak" }
@@ -289,7 +314,7 @@ extension SessionViewModel {
 
     func autoAskForQuestion() async {
         // Son aşamadaysak (kamera kopup yeniden açıldı) yeni soru istenmez: eksikler ve süre yeniden duyurulur
-        if autoClosing, !auto.closingExpired {
+        if autoClosing, !auto.closingExpired, !(autoSequential && autoResendShot != nil) {
             await autoStartClosing()
             return
         }
@@ -299,20 +324,35 @@ extension SessionViewModel {
         auto.missed = 0
         let later = autoSequential
         let next = autoAsked
-        guard await speakNotice(later ? autoGapSentence(next: next) : Say.autoShow(number: target.number)) else {
+        let resend = later && autoResendShot != nil
+        auto.resendWindow = resend
+        guard await speakNotice(resend ? Say.autoGapResend(seconds: AutoStart.gapSeconds)
+                                : (later ? autoGapSentence(next: next) : Say.autoShow(number: target.number))) else {
             offerCamera = true
             return
         }
         let now = deps.now()
         auto.promptedAt = now
-        if later {
+        if resend {
+            auto.latestAt = now.addingTimeInterval(TimeInterval(AutoStart.gapSeconds - AutoStart.questionCountdown))
+            tlog("[otomatik] önceki tarama cevapsız: \(AutoStart.gapSeconds) sn içinde evrak gösterilirse yeni tarama başlar, gösterilmezse yeniden gönderilir")
+        } else if later {
             auto.latestAt = now.addingTimeInterval(TimeInterval(AutoStart.gapSeconds - AutoStart.questionCountdown))
             tlog("[otomatik] yeni tarama \(AutoStart.gapSeconds) sn sonra başlayacak (sıradaki yeni soru \(next))")
         } else {
             tlog("[otomatik] \(target.number). soru bekleniyor; en geç başlama \(auto.latestAt.map { AutoStart.clockText($0) } ?? "yok")")
         }
         beginListening(mode: .cameraChoice)
-        if phase == .listening { statusNote = later ? "Yeni tarama birazdan başlayacak" : "\(target.number). sorunun okutulması bekleniyor" }
+        if phase == .listening {
+            statusNote = resend ? "Evrak gösterilirse tarama başlar; gösterilmezse önceki tarama yeniden gönderilir"
+                : (later ? "Yeni tarama birazdan başlayacak" : "\(target.number). sorunun okutulması bekleniyor")
+        }
+    }
+
+    /// Cevapsız kalmış, kendiliğinden yeniden gönderilebilecek tarama: deneme sınırını (`Timing.pendingSendAttempts`) aşmamış en eski sayfa çekimi.
+    /// Sınır aşıldıysa çekim bu testte bir daha gönderilmez (telefonda durur); yeni taramalar olağan düzende sürer.
+    var autoResendShot: CapturedQuestion? {
+        return pendingShots.first { $0.isPage && (sendFailures[$0.id] ?? 0) < Timing.pendingSendAttempts }
     }
 
     // MARK: Kapı
@@ -355,6 +395,25 @@ extension SessionViewModel {
             }
             armAutoGate()
             return
+        }
+        if autoSequential, auto.resendWindow {
+            // Önceki tarama cevapsız (kullanıcı kararı 2026-12-03): pencere boyunca kameraya bakılır. Soru görülürse tarama başlar (`autoLook`);
+            // süre dolduğunda hiçbir şey görülmediyse cevapsız tarama yeniden gönderilir. Tarama kendiliğinden başlamaz.
+            let end = (auto.promptedAt ?? now).addingTimeInterval(TimeInterval(AutoStart.gapSeconds))
+            if now >= end {
+                if autoResendShot != nil {
+                    fireAuto(.resend)
+                    return
+                }
+                auto.resendWindow = false   // gönderilecek tarama kalmadı (silindi ya da sınırı doldu): olağan düzene dönülür
+            } else {
+                if !auto.looking {
+                    auto.looking = true
+                    Task { @MainActor [weak self] in await self?.autoLook() }
+                }
+                armAutoGate()
+                return
+            }
         }
         if autoSequential {
             // Sonraki taramalar: boşluk dolmadan başlanmaz. Dolunca beklenen soru kamerada görülünce başlanır (ilk taramadaki gibi: "N. soru görüldü",
@@ -426,7 +485,8 @@ extension SessionViewModel {
         if seen.looksLikeQuestion {
             auto.missed = 0
             if let since = auto.unreadSince {
-                if now.timeIntervalSince(since) >= AutoStart.unreadSeconds {
+                // Cevapsız tarama penceresi kısadır: soru yapısı birkaç saniyedir görünüyorsa evrak gösterilmiş sayılır
+                if now.timeIntervalSince(since) >= (auto.resendWindow ? AutoStart.resendUnreadSeconds : AutoStart.unreadSeconds) {
                     tlog("[otomatik] soru yapısı \(Int(AutoStart.unreadSeconds)) sn'dir görünüyor ama \(autoAsked). soru okunamadı: \(seen.summary)")
                     fireAuto(.unreadable)
                 }
@@ -563,6 +623,9 @@ extension SessionViewModel {
                 offerCamera = true
                 return
             }
+        case .resend:
+            await autoResend()
+            return
         case .trouble(let text):
             // Neden söylenir; tarama başlamaz, aynı soru yeniden beklenir (süreler ve "numara okunamadı" sayacı olduğu gibi kalır)
             guard await speakNotice(text, remember: false) else {
@@ -583,6 +646,45 @@ extension SessionViewModel {
         await runPageSeries()
     }
 
+    /// Cevapsız kalan tarama Gemini'ye yeniden gönderilir (kullanıcı kararı 2026-12-03). Cevap gelirse olağan akışla okunur; gelmezse akış yine
+    /// bekleme penceresine döner. Her başarısız gönderim sayılır: sınır dolunca (`Timing.pendingSendAttempts`) çekim bu testte bir daha gönderilmez.
+    func autoResend() async {
+        auto.resendWindow = false
+        guard let shot = autoResendShot else {
+            beginListening(mode: .cameraChoice)
+            return
+        }
+        guard await speakNotice(Say.autoResending) else {
+            offerCamera = true
+            return
+        }
+        guard !Task.isCancelled, phase == .speaking || phase == .answering else {
+            offerCamera = true
+            return
+        }
+        // Kameranın Wi-Fi'sine geçilen düzende gönderim için internete dönülür (hazır bekleyen kamera bağlantısı bırakılır; sıradaki boşlukta yeniden
+        // kurulur). "Wi-Fi'de kal" düzeninde internet hücreselden gelir: bağlantıya dokunulmaz, kestirme yalnız internet yoksa çalışır
+        if !cameraSettings.stayOnWifi { deps.camera.closeHeld() }
+        guard await returnToInternet(shortcut: settings.internetShortcut.trimmed) else {
+            tlog("[otomatik] cevapsız tarama yeniden gönderilemedi: internet yok")
+            _ = noteSendFailure(shot.id)   // sayılır: internet hiç gelmezse aynı gönderim sonsuza dek yinelenmesin
+            warn("kamera", Say.autoResendNoInternet)
+            guard await speakNotice(Say.autoResendNoInternet) else {
+                offerCamera = true
+                return
+            }
+            offerCamera = true
+            beginListening()
+            return
+        }
+        clearWarning("kamera")
+        tlog("[otomatik] cevapsız tarama yeniden gönderiliyor (\((sendFailures[shot.id] ?? 0) + 1). gönderim; sınır \(Timing.pendingSendAttempts))")
+        drainTotal = 1
+        drainIndex = 1
+        retriedShots.insert(shot.id)
+        await sendShot(shot)
+    }
+
     // MARK: Tur sayımı ve durma
 
     /// Tarama başladı (hangi tetikle olursa olsun): sonraki taramalar "sıradaki soru + süre" düzeniyle yürür
@@ -599,6 +701,7 @@ extension SessionViewModel {
         auto.troubleLooks = 0
         auto.troubleSaid = 0
         auto.troubleSaidAt = nil
+        auto.resendWindow = false
     }
 
     /// Gemini taramada soru bulamadı: sayılır. Sınır aşılınca (`AutoStart.emptyScanLimit`) bir sonraki adımda sınav kendiliğinden kapanır (`autoAnnounce`)

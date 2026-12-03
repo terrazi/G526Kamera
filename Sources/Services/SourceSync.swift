@@ -82,6 +82,8 @@ final class SourceSync: ObservableObject {
     var sessionActive: () -> Bool = { false }
     /// Senkron bitti: cevap servisi "kaynak reddedildi" kayıtlarını siler
     var onChange: () -> Void = {}
+    /// O anda hangi bölümün soruları soruluyor (0: bölümsüz sınav ya da test yok): isteğe o bölümün deposu da eklenir
+    var currentSection: () -> Int = { 0 }
 
     init(settings: AppSettings,
          defaults: UserDefaults = .standard,
@@ -114,11 +116,20 @@ final class SourceSync: ObservableObject {
         return root().lastPathComponent + " › " + SourceRules.folderName
     }
 
-    /// Kaynaklar klasörünü (yoksa) açar: kullanıcı Dosyalar uygulamasında görüp içine dosya koyabilsin
+    /// Kaynaklar klasörünü (yoksa) açar: kullanıcı Dosyalar uygulamasında görüp içine dosya koyabilsin. Sınav bölümlüyse her bölüm için
+    /// "1. Bölüm", "2. Bölüm"… klasörleri de açılır (o bölümün numarasını taşıyan bir klasör zaten varsa yenisi açılmaz).
     @discardableResult
     func prepareFolder() -> Bool {
         do {
             try fileManager.createDirectory(at: sourceFolder, withIntermediateDirectories: true)
+            let present = SourceRules.sectionFolders(sourceFolder, fileManager: fileManager).folders.map { $0.section }
+            let count = settings.sectionPlan.count
+            if count > 0 {
+                for section in 1...count where !present.contains(section) {
+                    try fileManager.createDirectory(at: sourceFolder.appendingPathComponent(SourceRules.sectionFolderName(section), isDirectory: true),
+                                                    withIntermediateDirectories: true)
+                }
+            }
             return true
         } catch {
             tlog("[kaynak] Kaynaklar klasörü açılamadı: \(error.localizedDescription)")
@@ -128,32 +139,83 @@ final class SourceSync: ObservableObject {
 
     // MARK: Durum
 
-    func saved(forKey key: String) -> SourceState? {
-        return states[SourceSync.keyID(key)]
+    /// Durum kaydının anahtarı: ortak depo için anahtarın özeti, bölüm deposu için özet + "#bölüm"
+    static func stateID(key: String, scope: Int) -> String {
+        return scope > 0 ? keyID(key) + "#\(scope)" : keyID(key)
     }
 
-    private func save(_ state: SourceState, forKey key: String) {
-        states[SourceSync.keyID(key)] = state
+    /// `scope` 0 ortak depodur ("Kaynaklar" klasörünün kendi dosyaları); 1… bölüm deposudur ("N. Bölüm" klasörü)
+    func saved(forKey key: String, scope: Int = 0) -> SourceState? {
+        return states[SourceSync.stateID(key: key, scope: scope)]
+    }
+
+    private func save(_ state: SourceState, forKey key: String, scope: Int = 0) {
+        states[SourceSync.stateID(key: key, scope: scope)] = state
         defaults.set(try? JSONEncoder().encode(states), forKey: SourceSync.statesKey)
     }
 
-    /// Bu anahtarla cevap istenirken kullanılacak depo: seçenek açık ve depoda hazır kaynak varsa adı; yoksa nil (istek kaynaksız gider)
-    func store(forKey key: String) -> String? {
-        guard settings.useSources, let state = saved(forKey: key), !state.store.isEmpty, !state.active.isEmpty else { return nil }
+    /// Bu anahtarın bir deposu: seçenek açık ve depoda hazır kaynak varsa adı; yoksa nil
+    func store(forKey key: String, scope: Int = 0) -> String? {
+        guard settings.useSources, let state = saved(forKey: key, scope: scope), !state.store.isEmpty, !state.active.isEmpty else { return nil }
         return state.store
     }
 
-    /// Gemini bu anahtarın deposuyla gelen isteği geri çevirdi: durum satırında görünür; depo bulunamadıysa (404) bir daha kullanılmaz ve
-    /// bir sonraki senkronda yeniden kurulur
-    func noteRejection(key: String, status: Int, message: String) {
-        guard var state = saved(forKey: key) else { return }
-        state.rejected = String(message.prefix(160))
-        if status == 404 {
-            state.store = ""
-            state.active = []
-            state.uploaded = [:]
+    /// Bu anahtarla cevap istenirken kullanılacak depolar: ortak depo ve o anki bölümün deposu (hazır olanlar), `SourceRules.storeSeparator`
+    /// ile birleşik; hiçbiri yoksa nil (istek kaynaksız gider). Başka bölümlerin depoları isteğe girmez.
+    func requestStore(forKey key: String) -> String? {
+        var names: [String] = []
+        if let common = store(forKey: key) { names.append(common) }
+        let section = currentSection()
+        if section > 0, let own = store(forKey: key, scope: section) { names.append(own) }
+        return names.isEmpty ? nil : names.joined(separator: SourceRules.storeSeparator)
+    }
+
+    /// Eşitlenecek depolar: ortak depo, dosyası olan bölüm klasörleri ve klasörü boşalmış ya da silinmiş ama deposu duran bölümler (depoları
+    /// boşaltılsın). Boş bölüm klasörleri `empty` içinde, kullanılmayan alt klasörler `skipped` içinde döner.
+    private func scopes() -> (list: [(scope: Int, dir: URL, files: [SourceFile], skipped: [String])], empty: [String], skipped: [String]) {
+        let root = sourceFolder
+        let common = SourceRules.scan(root, fileManager: fileManager)
+        var list: [(scope: Int, dir: URL, files: [SourceFile], skipped: [String])] = [(0, root, common.files, common.skipped)]
+        let sections = SourceRules.sectionFolders(root, fileManager: fileManager)
+        var empty: [String] = []
+        let keys = groups.map { $0.key }
+        func stored(_ section: Int) -> Bool {
+            return keys.contains { key in !(saved(forKey: key, scope: section)?.store.isEmpty ?? true) }
         }
-        save(state, forKey: key)
+        for folder in sections.folders {
+            let scan = SourceRules.scan(folder.url, fileManager: fileManager)
+            if scan.files.isEmpty && scan.skipped.isEmpty && !stored(folder.section) {
+                empty.append(folder.url.lastPathComponent)
+                continue
+            }
+            list.append((folder.section, folder.url, scan.files, scan.skipped.map { "\(folder.url.lastPathComponent) › \($0)" }))
+        }
+        for section in 1...SourceRules.maxSection where stored(section) && !list.contains(where: { $0.scope == section }) {
+            list.append((section, root.appendingPathComponent(SourceRules.sectionFolderName(section), isDirectory: true), [], []))
+        }
+        return (list.sorted { $0.scope < $1.scope }, empty, sections.skipped)
+    }
+
+    /// Durum ve rapor satırlarında deponun adı: bölüm klasörü yokken boş (eski görünüm), varken "Ortak" / "1. bölüm"
+    private static func scopeLabel(_ scope: Int, sectioned: Bool) -> String {
+        if scope > 0 { return "\(scope). bölüm" }
+        return sectioned ? "Ortak" : ""
+    }
+
+    /// Gemini bu anahtarın deposuyla gelen isteği geri çevirdi: durum satırında görünür; depo bulunamadıysa (404) bir daha kullanılmaz ve
+    /// bir sonraki senkronda yeniden kurulur. İstekte ortak depo ile o anki bölümün deposu birlikte gider; hangisinin geri çevrildiği
+    /// bilinemediği için ikisine de işlenir.
+    func noteRejection(key: String, status: Int, message: String) {
+        for scope in Set([0, currentSection()]).sorted() {
+            guard var state = saved(forKey: key, scope: scope), !state.store.isEmpty else { continue }
+            state.rejected = String(message.prefix(160))
+            if status == 404 {
+                state.store = ""
+                state.active = []
+                state.uploaded = [:]
+            }
+            save(state, forKey: key, scope: scope)
+        }
         refreshLines()
     }
 
@@ -161,25 +223,29 @@ final class SourceSync: ObservableObject {
         return SourceSync.keyGroups(settings.geminiProfileInfos())
     }
 
-    /// Açılış denetimi: seçenek kapalıysa nil; açıksa kaynakların hazır olup olmadığı ve gerekiyorsa uyarı
+    /// Açılış denetimi: seçenek kapalıysa nil; açıksa kaynakların hazır olup olmadığı ve gerekiyorsa uyarı. Ortak depo ile bölüm depoları
+    /// birlikte değerlendirilir.
     func readiness() -> SourceReadiness? {
         guard settings.useSources else { return nil }
-        let files = SourceRules.scan(sourceFolder, fileManager: fileManager).files
+        let plan = scopes().list
         let all = groups
-        guard !files.isEmpty else {
+        guard plan.contains(where: { !$0.files.isEmpty }) else {
             return SourceReadiness(ok: false, detail: "klasör boş",
                                    warning: "Kaynaklara göre cevaplama açık ama Kaynaklar klasöründe dosya yok. Sorular kaynaksız cevaplanacak.")
         }
-        let ready = all.filter { store(forKey: $0.key) != nil }
+        let ready = all.filter { group in plan.contains { store(forKey: group.key, scope: $0.scope) != nil } }
         guard !ready.isEmpty else {
             return SourceReadiness(ok: false, detail: "Gemini'ye yüklenmemiş",
                                    warning: "Kaynaklar Gemini'ye yüklenmemiş. Sorular kaynaksız cevaplanacak. Test bitince Ayarlar, Gemini bölümünden dosyaları senkronize edin.")
         }
         let stale = all.contains { group in
-            let state = saved(forKey: group.key)
-            return SourceRules.outOfDate(state: state, files: files) || (state?.active.count ?? 0) < files.count
+            plan.contains { item in
+                let state = saved(forKey: group.key, scope: item.scope)
+                if item.files.isEmpty && state == nil { return false }
+                return SourceRules.outOfDate(state: state, files: item.files) || (state?.active.count ?? 0) < item.files.count
+            }
         }
-        let count = ready.compactMap { saved(forKey: $0.key)?.active.count }.max() ?? 0
+        let count = ready.map { group in plan.reduce(0) { $0 + (saved(forKey: group.key, scope: $1.scope)?.active.count ?? 0) } }.max() ?? 0
         if stale {
             return SourceReadiness(ok: false, detail: "\(count) kaynak hazır, klasörle eşit değil",
                                    warning: "Kaynaklar senkronize değil: cevaplar depodaki \(count) kaynağa göre verilecek. Test bitince Ayarlar, Gemini bölümünden dosyaları senkronize edin.")
@@ -195,15 +261,30 @@ final class SourceSync: ObservableObject {
             report = []
             return
         }
-        let scan = SourceRules.scan(sourceFolder, fileManager: fileManager)
+        let plan = scopes()
+        let sectioned = plan.list.count > 1
+        let common = plan.list[0]
         var out = ["Klasör: \(folderText)"]
-        out.append(scan.files.isEmpty ? "Klasörde kaynak yok." : "Klasörde \(SourceRules.summary(scan.files)).")
-        out.append(contentsOf: scan.skipped.map { "Yüklenmeyecek: \($0)" })
+        if sectioned {
+            out.append("Ortak (bütün bölümler için): " + (common.files.isEmpty ? "kaynak yok." : SourceRules.summary(common.files) + "."))
+            for item in plan.list.dropFirst() {
+                out.append("\(item.scope). bölüm (\(item.dir.lastPathComponent)): " + (item.files.isEmpty ? "kaynak yok." : SourceRules.summary(item.files) + "."))
+            }
+        } else {
+            out.append(common.files.isEmpty ? "Klasörde kaynak yok." : "Klasörde \(SourceRules.summary(common.files)).")
+        }
+        if !plan.empty.isEmpty { out.append("Boş bölüm klasörleri: " + plan.empty.joined(separator: ", ")) }
+        out.append(contentsOf: plan.list.flatMap { $0.skipped }.map { "Yüklenmeyecek: \($0)" })
+        out.append(contentsOf: plan.skipped.map { "Kullanılmayacak: \($0)" })
         let all = groups
         if all.isEmpty { out.append("Gemini anahtarı yok: kaynaklar yüklenemez.") }
         for group in all {
-            let text = SourceRules.stateText(saved(forKey: group.key), files: scan.files)
-            out.append(all.count > 1 ? "\(SourceSync.groupLabel(group.profiles)): \(text)" : "Gemini deposu: \(text)")
+            for item in plan.list {
+                let text = SourceRules.stateText(saved(forKey: group.key, scope: item.scope), files: item.files)
+                let scope = SourceSync.scopeLabel(item.scope, sectioned: sectioned)
+                let owner = all.count > 1 ? SourceSync.groupLabel(group.profiles) : "Gemini deposu"
+                out.append((scope.isEmpty ? owner : "\(owner), \(scope)") + ": \(text)")
+            }
         }
         lines = out
     }
@@ -255,18 +336,25 @@ final class SourceSync: ObservableObject {
     }
 
     private func run() async {
-        let dir = sourceFolder
-        let scan = SourceRules.scan(dir, fileManager: fileManager)
+        let plan = scopes()
+        let sectioned = plan.list.count > 1
         let all = groups
-        tlog("[kaynak] senkron başladı: klasörde \(SourceRules.summary(scan.files)); \(all.count) ayrı anahtar"
-             + (scan.skipped.isEmpty ? "" : "; yüklenmeyecek: " + scan.skipped.joined(separator: " | ")))
+        let skipped = plan.list.flatMap { $0.skipped } + plan.skipped
+        tlog("[kaynak] senkron başladı: " + plan.list.map { item in
+            let name = item.scope > 0 ? "\(item.scope). bölüm" : (sectioned ? "ortak" : "klasörde")
+            return name + " " + SourceRules.summary(item.files)
+        }.joined(separator: "; ") + "; \(all.count) ayrı anahtar" + (skipped.isEmpty ? "" : "; yüklenmeyecek: " + skipped.joined(separator: " | ")))
         var texts: [String] = []
         if all.isEmpty { texts.append("Senkron yapılamadı: Gemini API anahtarı girilmemiş.") }
-        for group in all {
-            if Task.isCancelled { break }
-            let result = await sync(group: group, files: scan.files, dir: dir, labelled: all.count > 1)
-            let label = all.count > 1 ? SourceSync.groupLabel(group.profiles) + ": " : ""
-            texts.append(label + SourceRules.reportText(result))
+        groupLoop: for group in all {
+            for item in plan.list {
+                if Task.isCancelled { break groupLoop }
+                let scope = SourceSync.scopeLabel(item.scope, sectioned: sectioned)
+                let result = await sync(group: group, files: item.files, dir: item.dir, labelled: all.count > 1, scope: item.scope, scopeName: scope)
+                let owner = all.count > 1 ? SourceSync.groupLabel(group.profiles) : ""
+                let label = [owner, scope.isEmpty ? "" : scope.prefix(1).uppercased() + scope.dropFirst()].filter { !$0.isEmpty }.joined(separator: ", ")
+                texts.append((label.isEmpty ? "" : label + ": ") + SourceRules.reportText(result))
+            }
         }
         busy = false
         progress = ""
@@ -276,25 +364,26 @@ final class SourceSync: ObservableObject {
         tlog("[kaynak] senkron bitti: " + texts.joined(separator: " | "))
     }
 
-    private func sync(group: (key: String, profiles: [GeminiProfileInfo]), files: [SourceFile], dir: URL, labelled: Bool) async -> SourceReport {
+    private func sync(group: (key: String, profiles: [GeminiProfileInfo]), files: [SourceFile], dir: URL, labelled: Bool,
+                      scope: Int = 0, scopeName: String = "") async -> SourceReport {
         let key = group.key
-        let prefix = labelled ? SourceSync.groupLabel(group.profiles) + ": " : ""
-        var state = saved(forKey: key) ?? SourceState()
+        let prefix = (labelled ? SourceSync.groupLabel(group.profiles) + ": " : "") + (scopeName.isEmpty ? "" : scopeName + ": ")
+        var state = saved(forKey: key, scope: scope) ?? SourceState()
         var result = SourceReport()
         // Klasör boş ve depo hiç açılmamışsa Google'a gidilmez
         if files.isEmpty && state.store.isEmpty {
             state = SourceState()
             state.date = now()
-            save(state, forKey: key)
+            save(state, forKey: key, scope: scope)
             return result
         }
         let client = makeClient(group.profiles[0])
         do {
             progress = prefix + "Gemini deposuna bakılıyor…"
-            let store = try await client.sourceStore(saved: state.store, title: SourceRules.storeTitle, key: key)
+            let store = try await client.sourceStore(saved: state.store, title: SourceRules.storeTitle(section: scope), key: key)
             if store != state.store { state.uploaded = [:] }   // başka (yeni) depo: eski yükleme kayıtları onun için geçerli değil
             state.store = store
-            save(state, forKey: key)
+            save(state, forKey: key, scope: scope)
             var remote = try await client.sourceDocuments(store: store, key: key)
             let plan = SourceRules.plan(local: files, remote: remote, uploaded: state.uploaded)
             tlog("[kaynak] \(prefix)depo \(store): \(remote.count) belge; yüklenecek \(plan.upload.count), silinecek \(plan.remove.count), yerinde \(plan.keep.count)")
@@ -312,7 +401,7 @@ final class SourceSync: ObservableObject {
                     tlog("[kaynak] \(prefix)depodan silinemedi: \(document.title) (\(SourceSync.text(error)))")
                 }
             }
-            save(state, forKey: key)
+            save(state, forKey: key, scope: scope)
 
             // 2) Depoda karşılığı olmayan dosyalar yüklenir
             result.unchanged = plan.keep.count
@@ -335,7 +424,7 @@ final class SourceSync: ObservableObject {
                                                                  title: file.name, store: store, key: key,
                                                                  timeout: SourceSync.uploadLimit(bytes: file.bytes))
                     state.uploaded[file.name] = file.bytes
-                    save(state, forKey: key)
+                    save(state, forKey: key, scope: scope)
                     sent.append(file)
                     tlog("[kaynak] \(prefix)yüklendi (\(Int(now().timeIntervalSince(began))) sn) \(place)")
                     var problem: String? = operation.error.isEmpty ? nil : operation.error
@@ -381,7 +470,7 @@ final class SourceSync: ObservableObject {
             state.problem = ""
             state.rejected = ""
             state.date = now()
-            save(state, forKey: key)
+            save(state, forKey: key, scope: scope)
             result.uploaded = sent.filter { state.failed[$0.name] == nil }
             result.ready = files.filter { activeNames.contains($0.name) }
             result.pending = state.pending.count
@@ -393,7 +482,7 @@ final class SourceSync: ObservableObject {
         } catch {
             state.problem = SourceSync.text(error)
             state.date = now()
-            save(state, forKey: key)
+            save(state, forKey: key, scope: scope)
             tlog("[kaynak] \(prefix)senkronize edilemedi: \(state.problem)")
             result.problem = state.problem
         }

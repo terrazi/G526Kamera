@@ -520,6 +520,12 @@ enum Say {
         return section ? "Süre doldu. Bölüm tamamlanıyor." : "Süre doldu. Sınav tamamlanıyor."
     }
     /// Beklenen soru görüldü: ardından beşten bire sayılır ve "Başladı." denir
+    /// Önceki tarama cevapsız kaldı (kullanıcı kararı 2026-12-03): yeni tarama için süre verilir; evrak gösterilmezse cevapsız tarama yeniden gönderilir
+    static func autoGapResend(seconds: Int) -> String {
+        return "Önceki tarama cevapsız kaldı. Yeni tarama için \(seconds) saniye içinde evrakı kameraya gösterin; göstermezseniz önceki tarama Gemini'ye yeniden gönderilecek."
+    }
+    static let autoResending = "Evrak gösterilmedi. Önceki tarama Gemini'ye yeniden gönderiliyor."
+    static let autoResendNoInternet = "Önceki tarama yeniden gönderilemedi: internet yok."
     static func autoSeen(number: Int) -> String {
         return "\(number). soru görüldü."
     }

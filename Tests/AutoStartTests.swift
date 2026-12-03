@@ -353,6 +353,88 @@ final class AutoStartFlowTests: XCTestCase {
                        "Beklenen soru görülünce tarama başlar: \(h.speaker.spoken)")
     }
 
+    /// Kullanıcı kararı 2026-12-03 (gerçek sınama: tarama cevapsız kaldığı hâlde "cevaplar okundu, yeni tarama başlayacak" denip yeni taramaya geçildi):
+    /// tarama cevapsız kalırsa 15 saniye beklenir; evrak gösterilmezse cevapsız tarama yeniden gönderilir, yeni tarama başlamaz
+    func testAnUnansweredScanIsSentAgainWhenNoDocumentIsShownInFifteenSeconds() async {
+        let h = harness(seriesResults: [series(), series()],
+                        pageReplies: [.success([FakeAnswering.reply(1), FakeAnswering.reply(2)]),
+                                      .failure(GeminiError("Gemini 240 sn içinde cevap vermedi.", .error)),
+                                      .success([FakeAnswering.reply(3)])])
+        _ = await h.startListening()
+        h.camera.sights = [questionOne]
+        h.scheduler.advance(by: AutoStart.tick + 0.1)
+        let started = await waitUntil(10) { h.camera.seriesCalls.count == 1 }
+        XCTAssertTrue(started, "\(h.speaker.spoken)")
+        let next = await waitUntil(45) { h.vm.answers.count == 2 && self.waiting(h) && h.camera.holding }
+        XCTAssertTrue(next, "\(h.speaker.spoken)")
+        // İkinci tarama: 3. soru gösterilir, tarama yapılır, Gemini cevap vermez
+        h.clock.offset += Double(AutoStart.gapSeconds - AutoStart.questionCountdown) + 1
+        h.camera.sights = [QuestionSight(frames: 3, numbers: [3], looksLikeQuestion: true, chars: 240)]
+        h.scheduler.advance(by: AutoStart.tick + 0.1)
+        let second = await waitUntil(10) { h.camera.seriesCalls.count == 2 }
+        XCTAssertTrue(second, "\(h.speaker.spoken)")
+        h.camera.sights = [nothing]
+        let window = await waitUntil(45) { self.waiting(h) && h.vm.auto.resendWindow }
+        XCTAssertTrue(window, "\(h.speaker.spoken)")
+        XCTAssertEqual(h.speaker.spoken.last, Say.autoGapResend(seconds: 15), "Yeni tarama duyurulmaz; evrak için süre verilir")
+        XCTAssertEqual(h.vm.pendingShots.count, 1, "Cevapsız tarama telefonda bekliyor")
+        XCTAssertEqual(h.answering.pageCalls.count, 2)
+        // Süre dolmadan hiçbir şey olmaz
+        h.scheduler.advance(by: 3)
+        await settle()
+        XCTAssertEqual(h.answering.pageCalls.count, 2, "Süre dolmadan yeniden gönderilmez")
+        XCTAssertEqual(h.camera.seriesCalls.count, 2)
+        // 15 saniye doldu, evrak gösterilmedi: yeni tarama başlamaz, cevapsız tarama yeniden gönderilir ve cevabı okunur
+        h.clock.offset += Double(AutoStart.gapSeconds) + 1
+        h.scheduler.advance(by: AutoStart.tick + 0.1)
+        let answered = await waitUntil(45) { h.vm.answers.count == 3 && self.waiting(h) }
+        XCTAssertTrue(answered, "\(h.speaker.spoken)")
+        XCTAssertTrue(h.speaker.spoken.contains(Say.autoResending), "\(h.speaker.spoken)")
+        XCTAssertEqual(h.answering.pageCalls.count, 3, "Aynı tarama bir kez daha gönderildi")
+        XCTAssertEqual(h.answering.pageCalls[2].shot.id, h.answering.pageCalls[1].shot.id)
+        XCTAssertEqual(h.camera.seriesCalls.count, 2, "Yeni tarama yapılmadı")
+        XCTAssertTrue(h.vm.pendingShots.isEmpty, "Cevabı gelen tarama bekleyenlerden çıkar")
+        XCTAssertFalse(h.vm.auto.resendWindow)
+        XCTAssertEqual(h.speaker.spoken.last, Say.autoGap(seconds: 15, next: 4), "Cevap gelince olağan düzene dönülür")
+    }
+
+    func testDuringTheWindowAShownDocumentStartsANewScanInsteadOfSendingAgain() async {
+        let h = harness(seriesResults: [series(), series(), series()],
+                        pageReplies: [.success([FakeAnswering.reply(1), FakeAnswering.reply(2)]),
+                                      .failure(GeminiError("Gemini 240 sn içinde cevap vermedi.", .error)),
+                                      .success([FakeAnswering.reply(3)])])
+        _ = await h.startListening()
+        h.camera.sights = [questionOne]
+        h.scheduler.advance(by: AutoStart.tick + 0.1)
+        let started = await waitUntil(10) { h.camera.seriesCalls.count == 1 }
+        XCTAssertTrue(started, "\(h.speaker.spoken)")
+        let next = await waitUntil(45) { h.vm.answers.count == 2 && self.waiting(h) && h.camera.holding }
+        XCTAssertTrue(next, "\(h.speaker.spoken)")
+        h.clock.offset += Double(AutoStart.gapSeconds - AutoStart.questionCountdown) + 1
+        let three = QuestionSight(frames: 3, numbers: [3], looksLikeQuestion: true, chars: 240)
+        h.camera.sights = [three]
+        h.scheduler.advance(by: AutoStart.tick + 0.1)
+        let second = await waitUntil(10) { h.camera.seriesCalls.count == 2 }
+        XCTAssertTrue(second, "\(h.speaker.spoken)")
+        h.camera.sights = [nothing]
+        let window = await waitUntil(45) { self.waiting(h) && h.vm.auto.resendWindow }
+        XCTAssertTrue(window, "\(h.speaker.spoken)")
+        // Süre içinde 3. soru gösterilir: boşluğun dolması beklenmeden yeni tarama başlar; cevapsız tarama yeniden gönderilmez
+        h.camera.sights = [three]
+        h.scheduler.advance(by: AutoStart.tick + 0.1)
+        let third = await waitUntil(10) { h.camera.seriesCalls.count == 3 }
+        XCTAssertTrue(third, "\(h.speaker.spoken)")
+        XCTAssertFalse(h.speaker.spoken.contains(Say.autoResending))
+        XCTAssertTrue(h.speaker.spoken.contains(Say.autoSeen(number: 3)))
+    }
+
+    func testTheResendSentencesSayWhatWillHappen() {
+        XCTAssertEqual(Say.autoGapResend(seconds: 15),
+                       "Önceki tarama cevapsız kaldı. Yeni tarama için 15 saniye içinde evrakı kameraya gösterin; göstermezseniz önceki tarama Gemini'ye yeniden gönderilecek.")
+        XCTAssertEqual(AutoStart.Trigger.resend.logName, "evrak gösterilmedi, cevapsız tarama yeniden gönderiliyor")
+        XCTAssertEqual(SessionViewModel.Timing.pendingSendAttempts, 3, "Aynı tarama en çok üç kez gönderilir")
+    }
+
     func testBeforeTheOpeningHourTheCameraStaysClosedAndOpensWhenTheHourComes() async {
         let h = harness(seriesResults: [], pageReplies: [])
         h.cameraSettings.autoOpenEnabled = true

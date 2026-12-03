@@ -27,6 +27,8 @@ enum AutoStart {
     /// Sonraki taramalar (kullanıcı kararı 2026-11-19 öğleden sonra): boşluk dolunca beklenen soru kamerada görülünce başlanır; soru görülmese de boşluk
     /// dolduktan en geç bu kadar sn sonra başlanır (gerçek günlük: ikinci tarama kullanıcı hazır olmadan başlamış, ilk 11 saniyenin kareleri boşa gitmişti)
     static let sequentialMaxWait: TimeInterval = 30
+    /// Cevapsız tarama penceresinde soru yapısı bu kadar süredir görünüyorsa (numarası okunamasa da) evrak gösterilmiş sayılır ve tarama başlar
+    static let resendUnreadSeconds: TimeInterval = 6
     static let firstNumberRange = 1...300
     /// Son aşamada eksik soruları okutmak için verilen süre (sn; kullanıcı kararı 2026-11-26: "kullanıcının mikrofondan talimatı olmayacak; yalnız
     /// eksik soruyu okutmak için süre verilmeli"). Bu sürede cevapsız bir soru kamerada görülürse taranır ve süre yeniden başlar; görülmezse bölüm /
@@ -144,6 +146,8 @@ enum AutoStart {
         case windowOver
         /// Beklenen soru görülmüyor ve nedeni belli (blok bozulması, netlik, kadraj…): neden söylenir, tarama başlamaz, soru yeniden beklenir
         case trouble(String)
+        /// Cevapsız kalan tarama için verilen sürede evrak gösterilmedi: tarama başlamaz, cevapsız tarama Gemini'ye yeniden gönderilir
+        case resend
 
         var logName: String {
             switch self {
@@ -154,6 +158,7 @@ enum AutoStart {
             case .gap: return "taramalar arası boşluk doldu"
             case .windowOver: return "eksik sorular için verilen süre doldu"
             case .trouble: return "beklenen soru görülmüyor, nedeni söyleniyor"
+            case .resend: return "evrak gösterilmedi, cevapsız tarama yeniden gönderiliyor"
             }
         }
     }
@@ -221,6 +226,9 @@ enum AutoStart {
         var troubleLooks = 0
         var troubleSaid = 0
         var troubleSaidAt: Date?
+        /// Cevapsız kalan tarama için açılan bekleme penceresi (bkz. `AutoStart.gapSeconds`, kullanıcı kararı 2026-12-03): bu süre içinde kameraya
+        /// evrak gösterilirse yeni tarama başlar; gösterilmezse cevapsız tarama Gemini'ye yeniden gönderilir
+        var resendWindow = false
     }
 
     // MARK: Beklenen soru görülmüyorsa nedeni (kullanıcı kararı 2026-11-30)

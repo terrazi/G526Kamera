@@ -128,6 +128,35 @@ final class SourceRulesTests: XCTestCase {
         XCTAssertTrue(SourceRules.scan(dir.appendingPathComponent("yok")).files.isEmpty, "Klasör yoksa kaynak yok sayılır")
     }
 
+    /// Kullanıcı isteği 2026-12-03: her bölümün kaynağı ayrı klasörde ve ayrı depoda
+    func testTheSectionNumberComesFromTheFolderName() {
+        XCTAssertEqual(SourceRules.sectionNumber(folder: "1. Bölüm"), 1)
+        XCTAssertEqual(SourceRules.sectionNumber(folder: "Bölüm 2"), 2)
+        XCTAssertEqual(SourceRules.sectionNumber(folder: "3 - Halk Edebiyatı"), 3)
+        XCTAssertEqual(SourceRules.sectionNumber(folder: "bolum_12"), 12)
+        XCTAssertNil(SourceRules.sectionNumber(folder: "Eski Türk Edebiyatı"), "Sayı yoksa bölüm klasörü değildir")
+        XCTAssertNil(SourceRules.sectionNumber(folder: "2024 notları"), "Yıl bölüm numarası sayılmaz")
+        XCTAssertNil(SourceRules.sectionNumber(folder: "0. Bölüm"))
+        XCTAssertEqual(SourceRules.sectionFolderName(2), "2. Bölüm")
+        XCTAssertEqual(SourceRules.storeTitle(section: 0), SourceRules.storeTitle)
+        XCTAssertEqual(SourceRules.storeTitle(section: 2), "Sesli Kontrol Kaynaklar - Bölüm 2")
+    }
+
+    func testSectionFoldersAreListedInSectionOrderAndOthersAreExplained() throws {
+        let dir = makeTempFolder("kaynak-bolum-klasor")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for name in ["2. Bölüm", "1. Bölüm", "Bölüm 2 yedek", "Notlar"] {
+            try FileManager.default.createDirectory(at: dir.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        try Data(repeating: 65, count: 10).write(to: dir.appendingPathComponent("Ortak.pdf"))
+        let found = SourceRules.sectionFolders(dir)
+        XCTAssertEqual(found.folders.map { $0.section }, [1, 2])
+        XCTAssertEqual(found.folders.map { $0.url.lastPathComponent }, ["1. Bölüm", "2. Bölüm"], "Aynı bölüm için ada göre ilk klasör kullanılır")
+        XCTAssertEqual(found.skipped.count, 2, "\(found.skipped)")
+        XCTAssertTrue(found.skipped.contains { $0.hasPrefix("Bölüm 2 yedek klasörü: 2. bölüm için ikinci klasör") }, "\(found.skipped)")
+        XCTAssertTrue(found.skipped.contains { $0.hasPrefix("Notlar klasörü: adında bölüm numarası yok") }, "\(found.skipped)")
+    }
+
     func testTheSummaryGivesCountPagesAndSize() {
         let files = [file("A.pdf", 40_000_000, pages: 1_000), file("B.pdf", 23_000_000, pages: 602)]
         XCTAssertEqual(SourceRules.summary(files), "2 kaynak, 1.602 sayfa, 63 MB")
@@ -410,6 +439,16 @@ final class SourceAnswerTests: XCTestCase {
         XCTAssertTrue(texts[1].contains("KAYNAĞA uy"))
         XCTAssertTrue(texts[1].contains("kendi bilginle çöz"), "Kaynakta bilgi yoksa soru cevapsız bırakılmaz")
         XCTAssertEqual(rejected, 0)
+    }
+
+    func testTheCommonStoreAndTheSectionsStoreGoInOneRequest() async throws {
+        let answering = service()
+        answering.sourceStore = { _ in "fileSearchStores/ortak,fileSearchStores/bolum-2" }
+        sourceQueue([ok("Soru 2, Bursa, Cevap")])
+        _ = try await answering.answer(question: "ikinci soru", english: "", expectedNumber: 2, audio: nil, passage: nil)
+        let tools = try XCTUnwrap(try sent(0)["tools"] as? [[String: Any]])
+        let search = try XCTUnwrap(tools[0]["file_search"] as? [String: Any])
+        XCTAssertEqual(search["file_search_store_names"] as? [String], ["fileSearchStores/ortak", "fileSearchStores/bolum-2"])
     }
 
     func testAStoreGeminiRefusesIsDroppedAndTheAnswerStillComes() async throws {
@@ -699,6 +738,72 @@ final class SourceSyncTests: XCTestCase {
         sync.noteRejection(key: "AIza-TEST", status: 404, message: "store not found")
         XCTAssertNil(sync.store(forKey: "AIza-TEST"), "Google'da olmayan depo isteklere bir daha verilmez")
         XCTAssertEqual(sync.readiness()?.ok, false)
+    }
+
+    /// Kullanıcı isteği 2026-12-03: sekiz dersin kaynağı tek depodaydı; her bölümün soruları yalnız o bölümün kaynaklarıyla sorulsun
+    func testASectionFolderGetsItsOwnStoreAndOnlyTheCurrentSectionsStoreIsAsked() async throws {
+        try put("Ortak.pdf", bytes: 2_000)
+        let second = folder.appendingPathComponent("2. Bölüm", isDirectory: true)
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        try Data(repeating: 66, count: 3_000).write(to: second.appendingPathComponent("Halk.pdf"))
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("3. Bölüm", isDirectory: true), withIntermediateDirectories: true)
+        settings.useSources = true
+        let sync = makeSync()
+        var section = 0
+        sync.currentSection = { section }
+        let common: [String: Any] = ["name": "fileSearchStores/depo", "displayName": SourceRules.storeTitle]
+        sourceQueue([// ortak depo: yok → açılır, boş, bir dosya yüklenir
+                     sourceReply(["fileSearchStores": noItems]),
+                     sourceReply(["name": "fileSearchStores/depo"]),
+                     sourceReply(["documents": noItems]),
+                     sourceReply([:], headers: ["X-Goog-Upload-URL": "https://example.test/upload/oturum/1"]),
+                     sourceReply(["name": "fileSearchStores/depo/upload/operations/is-1", "done": true]),
+                     sourceReply(["documents": [sourceDocument("Ortak.pdf")]]),
+                     // 2. bölümün deposu: ortak depo listede ama adı başka → yenisi açılır
+                     sourceReply(["fileSearchStores": [common]]),
+                     sourceReply(["name": "fileSearchStores/depo-2"]),
+                     sourceReply(["documents": noItems]),
+                     sourceReply([:], headers: ["X-Goog-Upload-URL": "https://example.test/upload/oturum/2"]),
+                     sourceReply(["name": "fileSearchStores/depo-2/upload/operations/is-2", "done": true]),
+                     sourceReply(["documents": [sourceDocument("Halk.pdf")]])])
+        sync.syncNow()
+        await sync.waitUntilIdle()
+        XCTAssertEqual(sync.report, ["Ortak: Senkron tamamlandı: 2 KB boyutunda 1 dosya senkronize edildi (yüklenen 1 (2 KB), depodan silinen 0, değişmeyen 0).",
+                                     "2. bölüm: Senkron tamamlandı: 3 KB boyutunda 1 dosya senkronize edildi (yüklenen 1 (3 KB), depodan silinen 0, değişmeyen 0)."])
+        XCTAssertEqual(sync.store(forKey: "AIza-TEST"), "fileSearchStores/depo")
+        XCTAssertEqual(sync.store(forKey: "AIza-TEST", scope: 2), "fileSearchStores/depo-2")
+        XCTAssertNil(sync.store(forKey: "AIza-TEST", scope: 3), "Boş bölüm klasörünün deposu yoktur")
+        let traffic = sourceTraffic()
+        XCTAssertEqual(traffic.methods.count, 12)
+        XCTAssertTrue(String(decoding: traffic.bodies[7], as: UTF8.self).contains("Bölüm 2"), "Bölümün deposu kendi adıyla açılır")
+        // İsteğe ortak depo ile yalnız o anki bölümün deposu girer
+        XCTAssertEqual(sync.requestStore(forKey: "AIza-TEST"), "fileSearchStores/depo", "Bölümsüz sınavda yalnız ortak depo")
+        section = 2
+        XCTAssertEqual(sync.requestStore(forKey: "AIza-TEST"), "fileSearchStores/depo,fileSearchStores/depo-2")
+        section = 1
+        XCTAssertEqual(sync.requestStore(forKey: "AIza-TEST"), "fileSearchStores/depo", "Başka bölümün kaynağı isteğe girmez")
+        XCTAssertEqual(sync.readiness(), SourceReadiness(ok: true, detail: "2 kaynak hazır", warning: nil))
+        XCTAssertTrue(sync.lines.contains { $0.hasPrefix("2. bölüm (2. Bölüm): 1 kaynak") }, "\(sync.lines)")
+        XCTAssertTrue(sync.lines.contains { $0.hasPrefix("Gemini deposu, 2. bölüm: 1 kaynak hazır") }, "\(sync.lines)")
+        XCTAssertTrue(sync.lines.contains("Boş bölüm klasörleri: 3. Bölüm"), "\(sync.lines)")
+        settings.useSources = false
+        section = 2
+        XCTAssertNil(sync.requestStore(forKey: "AIza-TEST"), "Seçenek kapalıyken hiçbir depo verilmez")
+    }
+
+    func testSectionFoldersAreOpenedForASectionedExam() {
+        settings.setSection(0, on: true)
+        settings.setSectionQuestions(0, 50)
+        settings.setSection(1, on: true)
+        settings.setSectionQuestions(1, 50)
+        settings.useSources = true
+        let sync = makeSync()
+        sync.optionChanged()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("1. Bölüm").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("2. Bölüm").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("3. Bölüm").path), "Yalnız sınavdaki bölümler için açılır")
+        XCTAssertTrue(sync.lines.contains("Boş bölüm klasörleri: 1. Bölüm, 2. Bölüm"), "\(sync.lines)")
+        XCTAssertTrue(sync.lines.contains("Klasörde kaynak yok."), "Bölüm klasörleri boşken görünüm eskisi gibidir: \(sync.lines)")
     }
 
     func testEveryDistinctKeyGetsItsOwnStore() {
