@@ -420,6 +420,92 @@ def test_senkron_klasoru_depoya_isler_ve_rapor_verir(fake, settings):
     assert "Gemini depoyu kabul etmedi" in " ".join(sync.lines())
 
 
+def test_her_bolumun_kaynagi_ayri_depoda_ve_yalniz_secili_bolum_sorulur(fake, settings):
+    # Kullanıcı isteği 3.12.2026: sekiz dersin kaynağı tek depodaydı; sorular yalnız ilgili bölümün kaynaklarıyla sorulsun
+    from sk import answers as A, sources as S
+    assert [S.section_number(n) for n in ("1. Bölüm", "Bölüm 2", "3 - Halk Edebiyatı", "Eski Türk Edebiyatı", "2024 notları", "0. Bölüm")] \
+        == [1, 2, 3, None, None, None]
+    assert S.store_title(0) == S.STORE_TITLE and S.store_title(2) == "Sesli Kontrol Kaynaklar - Bölüm 2"
+    settings.update({"use_sources": True})
+    sync = make_sync(settings)
+    put(sync.folder, "Ortak.pdf", 2000)
+    second = os.path.join(sync.folder, "2. Bölüm")
+    os.makedirs(second)
+    put(second, "Halk.pdf", 3000)
+    os.makedirs(os.path.join(sync.folder, "3. Bölüm"))
+    os.makedirs(os.path.join(sync.folder, "Notlar"))
+    lines = " | ".join(sync.lines())
+    assert "2. bölüm (2. Bölüm): 1 kaynak" in lines and "Boş bölüm klasörleri: 3. Bölüm" in lines
+    assert "Notlar klasörü: adında bölüm numarası yok" in lines
+    assert sync.sync_now()
+    sync.wait(20)
+    assert sync.report == ["Ortak: Senkron tamamlandı: 2 KB boyutunda 1 dosya senkronize edildi (yüklenen 1 (2 KB), depodan silinen 0, değişmeyen 0).",
+                           "2. bölüm: Senkron tamamlandı: 3 KB boyutunda 1 dosya senkronize edildi (yüklenen 1 (3 KB), depodan silinen 0, değişmeyen 0)."]
+    common, own = sync.store_for("ANAHTAR-1"), sync.store_for("ANAHTAR-1", 2)
+    assert common and own and common != own and sync.store_for("ANAHTAR-1", 3) is None and sync.warning() == ""
+    assert sorted(st["title"] for st in fake.stores.values()) == ["Sesli Kontrol Kaynaklar", "Sesli Kontrol Kaynaklar - Bölüm 2"]
+    assert [d["displayName"] for d in fake.stores[own]["docs"].values()] == ["Halk.pdf"]
+    # İsteğe ortak depo ile yalnız seçili bölümün deposu girer
+    assert sync.request_store("ANAHTAR-1") == common, "bölüm seçilmediyse yalnız ortak kaynaklar"
+    settings.update({"source_section": 1})
+    assert sync.request_store("ANAHTAR-1") == common, "başka bölümün kaynağı isteğe girmez"
+    settings.update({"source_section": 2})
+    assert sync.request_store("ANAHTAR-1") == common + "," + own
+    assert "ortak kaynaklar ve 2. bölümün kaynakları" in " | ".join(sync.lines())
+    fake.answer("Soru 1, Adana, Bir", chunks=["Halk.pdf"])
+    service = A.AnswerService(settings, source_store=sync.request_store, on_source_rejected=sync.note_rejection)
+    service.ask(pdf_bytes(), A.DOC_SYSTEM, "x")
+    assert fake.bodies()[-1]["tools"] == [{"file_search": {"file_search_store_names": [common, own]}}]
+    # Bölüm klasörü boşaltılırsa deposu da boşaltılır
+    os.remove(os.path.join(second, "Halk.pdf"))
+    sync.sync_now(); sync.wait(20)
+    assert fake.stores[own]["docs"] == {} and sync.store_for("ANAHTAR-1", 2) is None and sync.request_store("ANAHTAR-1") == common
+
+
+def test_cevap_vermeyen_model_sonraki_gonderimde_sona_alinir(settings, monkeypatch):
+    # Gerçek sınama 3.12.2026 (iPhone): üç ücretli model her taramada sırayla beklendi, cevap 10 dakika sonra dördüncü modelden geldi
+    from sk import answers as A, gemini as G
+    settings.update({"p2_key": "ANAHTAR-2", "thinking": "auto"})
+    calls, failures = [], []
+
+    def generate(model, key, body, timeout=150.0, thinking="auto"):
+        calls.append(model)
+        if failures:
+            raise failures.pop(0)
+        return {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "Soru 1, Adana, Bir"}]}}]}
+
+    monkeypatch.setattr(G, "generate", generate)
+    service = A.AnswerService(settings, sleep=lambda s: None)
+    now = [1000.0]
+    service.clock = lambda: now[0]
+    failures[:] = [G.GeminiError("Gemini 150 sn içinde cevap vermedi.", "network", timed_out=True)]
+    service.ask(pdf_bytes(), A.DOC_SYSTEM, "x")
+    assert calls == ["gemini-4-argon", "gemini-3.8-flash"]
+    del calls[:]
+    service.ask(pdf_bytes(), A.DOC_SYSTEM, "x")
+    assert calls == ["gemini-3.8-flash"], "cevap vermeyen model beklenmedi; istek doğrudan cevap veren modele gitti"
+    # 429 döndüren de sona alınır; cevap verince yerine döner; süre dolunca yeniden kendi sırasında denenir
+    del calls[:]
+    failures[:] = [G.GeminiError("Kota ya da hız sınırı aşıldı.", "quota", 429)]
+    service.ask(pdf_bytes(), A.DOC_SYSTEM, "x")
+    assert calls == ["gemini-3.8-flash", "gemini-4-argon"], "ikisi de sondaysa yuva sırası; cevap birinciden geldi"
+    del calls[:]
+    service.ask(pdf_bytes(), A.DOC_SYSTEM, "x")
+    assert calls == ["gemini-4-argon"], "cevap veren model yerine döndü, 429 veren sonda"
+    now[0] += A.SLOW_PENALTY + 1
+    assert [p["model"] for p in service.file_order(A.profiles(settings))][:2] == ["gemini-4-argon", "gemini-3.8-flash"]
+
+
+def test_googlein_hata_aciklamasi_gunluk_icin_alinir():
+    from sk import gemini as G
+    obj = {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded\nfor the project",
+                     "details": [{"reason": "RATE_LIMIT_EXCEEDED",
+                                  "violations": [{"quotaId": "GenerateContentInputTokensPerModelPerMinute", "quotaMetric": "input_token_count"}]}]}}
+    assert G.raw_error(obj) == ("RESOURCE_EXHAUSTED | Quota exceeded for the project | neden: RATE_LIMIT_EXCEEDED | "
+                                "kota: GenerateContentInputTokensPerModelPerMinute input_token_count")
+    assert G.raw_error({}) == "" and G.raw_error({"error": "x"}) == ""
+
+
 def test_yuklenemeyen_dosya_raporda_adiyla_yer_alir(fake, settings):
     settings.update({"use_sources": True})
     sync = make_sync(settings)

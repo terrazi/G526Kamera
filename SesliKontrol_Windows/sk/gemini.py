@@ -13,6 +13,7 @@ import wave
 
 from . import netfast
 from .applog import log
+from .applog import log
 
 API = os.environ.get("SK_GEMINI_BASE") or "https://generativelanguage.googleapis.com/v1beta"
 
@@ -106,11 +107,37 @@ def _json(data):
     return obj if isinstance(obj, dict) else {}
 
 
+def raw_error(obj):
+    """Google'ın hata cevabındaki ham açıklama: durum adı, mesaj ve ayrıntılardaki neden / kota adları (günlük için; en çok 400 karakter)."""
+    err = obj.get("error") if isinstance(obj, dict) else None
+    if not isinstance(err, dict):
+        return ""
+    parts = []
+    if err.get("status"):
+        parts.append(str(err["status"]))
+    if str(err.get("message") or "").strip():
+        parts.append(" ".join(str(err["message"]).split()))
+    for detail in err.get("details") or []:
+        if not isinstance(detail, dict):
+            continue
+        if detail.get("reason"):
+            parts.append("neden: %s" % detail["reason"])
+        for violation in detail.get("violations") or []:
+            names = [str(violation.get(k)) for k in ("quotaId", "quotaMetric") if isinstance(violation, dict) and violation.get(k)]
+            if names:
+                parts.append("kota: " + " ".join(names))
+    return " | ".join(parts)[:400]
+
+
 def _checked(status, data, model="", prefix=""):
     obj = _json(data)
     if 200 <= status < 300:
         return obj
     kind, message = describe_error(status, obj, model)
+    # Google'ın kendi açıklaması da yazılır (gerçek sınama 3.12.2026: 429'un hangi sınırdan geldiği günlükten anlaşılamadı)
+    raw = raw_error(obj)
+    if raw:
+        log("[gemini] HTTP %d%s; Google'in aciklamasi: %s" % (status, " (%s)" % model if model else "", raw))
     raise GeminiError(prefix + message, kind, status)
 
 

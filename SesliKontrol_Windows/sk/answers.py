@@ -260,6 +260,7 @@ def parse_lines(raw):
 # Kullanıcı kararları 1.12.2026 (iPhone'daki QuestionTrace / OtherSections / TranscriptLine ile aynı kurallar): aynı numarayla gelen cevap
 # AYNI soruya aitse eskisinin üzerine yazılır; FARKLI bir soruya aitse (başka bölümün aynı numaralı sorusu) kaybolmaz, "Başka Bölüm 1…3"
 # diye ayrıca saklanır. Karar soru iziyle (sorunun ilk sözcükleri ve A şıkkının başı) verilir; iz yoksa eski davranış geçerlidir.
+SLOW_PENALTY = 1800.0            # cevap vermeyen model bu kadar süre sona alınır (sn)
 TRACE_SEP = "||"
 MIN_STEM = 4                    # bundan kısa soru başı karşılaştırılmaz
 GRAM = 3                        # benzerlik üç harflik öbeklerle ölçülür
@@ -392,7 +393,9 @@ def source_rejection(error):
 def with_sources(body, store):
     """İsteğe dosya arama aracını ve kaynak talimatını ekler."""
     out = dict(body)
-    out["tools"] = list(out.get("tools") or []) + [{"file_search": {"file_search_store_names": [store]}}]
+    # Birden çok depo (ortak + seçili bölümün deposu) tek metinde, virgülle ayrılmış gelir
+    names = [name.strip() for name in store.split(",") if name.strip()]
+    out["tools"] = list(out.get("tools") or []) + [{"file_search": {"file_search_store_names": names}}]
     system = dict(out.get("systemInstruction") or {})
     system["parts"] = list(system.get("parts") or []) + [{"text": PR.SOURCE_INSTRUCTION}]
     out["systemInstruction"] = system
@@ -418,6 +421,8 @@ class AnswerService:
         self.on_source_rejected = on_source_rejected or (lambda key, error: None)
         self.sleep = sleep
         self._refused = set()           # bu çalıştırmada kaynak depolu isteği reddeden profiller (anahtar|model)
+        self._slow = {}                 # süresinde cevap vermeyen ya da 429 döndüren profiller: (anahtar|model) -> sona alınmanın bittiği an
+        self.clock = time.monotonic
 
     def sources_changed(self):
         self._refused.clear()
@@ -432,11 +437,22 @@ class AnswerService:
             log("[gemini] PDF dosya olarak yuklendi (%.1f MB, %d sn)" % (len(pdf) / 1e6, int(time.monotonic() - began)))
         return {"fileData": {"mimeType": "application/pdf", "fileUri": cache[profile["key"]]}}
 
+    def file_order(self, chain):
+        """Model sırası: yuva sırası; yakın zamanda süresinde cevap vermeyen ya da 429 döndüren modeller sona alınır (hepsi öyleyse sıra
+        değişmez). Gerçek sınama 3.12.2026 (iPhone): üç ücretli model her taramada sırayla beklendi, cevap 10 dakika sonra dördüncüden geldi."""
+        now = self.clock()
+        fine = [p for p in chain if self._slow.get(p["key"] + "|" + p["model"], 0) <= now]
+        slow = [p for p in chain if self._slow.get(p["key"] + "|" + p["model"], 0) > now]
+        return fine + slow if fine else list(chain)
+
     def ask(self, pdf, system, user_text, name="sorular.pdf", cancelled=lambda: False):
         """PDF'i ve talimatı modellere sırayla sorar. Dönüş: Reply. Hiçbiri cevap vermezse GeminiError."""
-        chain = profiles(self.s)
-        if not chain:
+        usable = profiles(self.s)
+        if not usable:
             raise G.GeminiError("Gemini API anahtarı girilmemiş. Ayarlar > Gemini bölümünden yapıştırın.", "key")
+        chain = self.file_order(usable)
+        if [p["name"] for p in chain] != [p["name"] for p in usable]:
+            log("[gemini] yakin zamanda cevap vermeyen ya da kotasi dolan modeller sona alindi: " + " -> ".join(p["name"] for p in chain))
         limit, thinking = float(self.s["wait_limit"]), self.s["thinking"]
         files, last, notes = {}, None, []
         for round_no in range(ROUNDS):
@@ -446,6 +462,7 @@ class AnswerService:
                     raise G.GeminiError("Durduruldu.", "error")
                 ident = profile["key"] + "|" + profile["model"]
                 store = None if ident in self._refused else self.source_store(profile["key"])
+                began = time.monotonic()      # PDF yüklemesi de bu süreye girer (hata yüklemede de çıkabilir)
                 try:
                     body = {"systemInstruction": {"parts": [{"text": system}, {"text": SOLVE_SECTION}]},
                             "contents": [{"role": "user", "parts": [self._visual(pdf, name, profile, files), {"text": user_text}]}]}
@@ -475,12 +492,17 @@ class AnswerService:
                         sources = G.source_use_text(G.source_use(obj))
                         log("[kaynak] " + sources)
                     log("[gemini] %s cevapladi: %d soru, %d sn" % (profile["name"], len(answers), int(time.monotonic() - began)))
+                    self._slow.pop(ident, None)
                     if profile is not chain[0]:
                         notes.append("Cevap %s modelinden geldi." % profile["name"])
                     return Reply(answers, profile["name"], raw, none, sources, notes)
                 except G.GeminiError as e:
                     last = e
-                    log("[gemini] %s cevap veremedi: %s" % (profile["name"], e.message))
+                    log("[gemini] %s %d sn sonra cevap veremedi (%s): %s" % (
+                        profile["name"], int(time.monotonic() - began), "sure doldu" if e.timed_out else "HTTP %d" % e.status if e.status else "hata",
+                        e.message))
+                    if e.timed_out or e.status == 429:
+                        self._slow[ident] = self.clock() + SLOW_PENALTY
                     if e.kind == "key" and len(chain) == 1:
                         raise
                     if e.timed_out and thinking == "high":

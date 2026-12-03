@@ -106,12 +106,13 @@ pre{white-space:pre-wrap;font:12px/1.4 Consolas,monospace;max-height:320px;overf
       <div class="f"><label>Görüntüyü yüksek çözünürlükte oku</label><input type="checkbox" data-k="high_resolution" style="justify-self:start"></div>
       <div class="f"><label>Ek talimat (isteğe bağlı)</label><textarea data-k="extra_instruction" placeholder="Program kendi talimatını zaten gönderir; buraya yazdığınız metin ona eklenir."></textarea></div>
       <div class="f"><label><b>Soruları verilen kaynaklara göre cevapla</b></label><input type="checkbox" data-k="use_sources" style="justify-self:start"></div>
+      <div class="f"><label>Kullanılacak bölüm kaynağı</label><input type="number" data-k="source_section" min="0" max="20"><small>0: yalnız Kaynaklar klasörünün kendi dosyaları. 1, 2, 3…: ayrıca Kaynaklar içindeki “1. Bölüm”, “2. Bölüm”… klasörünün dosyaları. Başka bölümün kaynağı isteğe girmez.</small></div>
       <div id="srcbox" style="display:none">
         <div id="srclines" class="muted"></div>
         <div class="row"><button id="b-sync">Dosyaları senkronize et</button><button id="b-srcfolder">Kaynaklar klasörünü aç</button></div>
         <div id="srcprogress"></div><div id="srcreport"></div>
       </div>
-      <p class="muted">Kaynaklar: seçenek kapalıyken program kaynaksız çalışır. Açıkken kitaplarınızı (PDF, .docx, metin; dosya başına en çok 100 MB) Kaynaklar klasörüne koyup “Dosyaları senkronize et”e basın. Program kendiliğinden yüklemez; klasörü değiştirince yeniden basın.</p>
+      <p class="muted">Kaynaklar: seçenek kapalıyken program kaynaksız çalışır. Açıkken kitaplarınızı (PDF, .docx, metin; dosya başına en çok 100 MB) Kaynaklar klasörüne koyup “Dosyaları senkronize et”e basın. Program kendiliğinden yüklemez; klasörü değiştirince yeniden basın. Her dersin kaynağını ayrı tutmak için Kaynaklar klasörünün içine “1. Bölüm”, “2. Bölüm” gibi klasörler açıp kitapları oraya koyun: her klasör ayrı bir depoya yüklenir ve sorular yalnız yukarıda seçtiğiniz bölümün kaynaklarıyla (ve ortak dosyalarla) sorulur.</p>
     </details>
     <details><summary>Ses</summary>
       <div class="f"><label>Cevapları sesli oku</label><input type="checkbox" data-k="read_answers" style="justify-self:start"></div>

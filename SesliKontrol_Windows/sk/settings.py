@@ -89,6 +89,7 @@ DEFAULTS = {
     "thinking": "high",           # high: Gemini'den en yüksek düşünme düzeyi istenir | auto: modelin kendi varsayılanı
     "pdf_pages": 2,               # PDF dosyası bir istekte en çok bu kadar sayfa olarak gönderilir (az soru = daha dikkatli çözüm)
     "use_sources": False,         # soruları verilen kaynaklara göre cevapla (Kaynaklar klasörü)
+    "source_section": 0,          # hangi bölümün kaynakları da kullanılsın (Kaynaklar\N. Bölüm klasörü); 0: yalnız ortak kaynaklar
     # ---- ses
     "read_answers": True,         # cevapları sesli oku
     "answer_gap": 2,              # cevaplar arasında beklenen süre (sn)
@@ -104,7 +105,7 @@ DEFAULTS = {
 }
 
 RANGES = {"stream_quality": (1, 2), "scan_seconds": (10, 300), "scan_rate": (1, 4), "jpeg_quality": (0.5, 0.95),
-          "wait_limit": (20, 600), "pdf_pages": (1, 20), "answer_gap": (0, 10), "voice_threshold": (0.2, 0.95), "tts_rate": (-10, 10)}
+          "wait_limit": (20, 600), "source_section": (0, 20), "pdf_pages": (1, 20), "answer_gap": (0, 10), "voice_threshold": (0.2, 0.95), "tts_rate": (-10, 10)}
 CHOICES = {"source": ("wifi", "webcam", "pdf"), "thinking": ("high", "auto"), "voice_engine": ("auto", "vosk", "windows"), "tts_engine": ("windows",)}
 NO_SPACE = ("p1_model", "p2_model", "p3_model", "p4_model", "p1_key", "p2_key", "p3_key", "p4_key")
 

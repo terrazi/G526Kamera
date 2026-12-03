@@ -16,6 +16,46 @@ from .applog import log
 FOLDER = "Kaynaklar"
 STORE_TITLE = "Sesli Kontrol Kaynaklar"
 MAX_BYTES = 100_000_000
+# Bölüm kaynakları (kullanıcı isteği 3.12.2026; iPhone'daki kurallarla aynı): "Kaynaklar" klasörünün içindeki "1. Bölüm", "2. Bölüm"…
+# klasörlerinin her biri ayrı bir depoya yüklenir; doğrudan "Kaynaklar" klasöründeki dosyalar bütün bölümler için ortaktır. İsteğe ortak
+# depo ile yalnız Ayarlar'da seçili bölümün ("source_section") deposu girer.
+MAX_SECTION = 20
+STORE_SEPARATOR = ","
+
+
+def section_folder_name(section):
+    return "%d. Bölüm" % section
+
+
+def store_title(section):
+    return "%s - Bölüm %d" % (STORE_TITLE, section) if section > 0 else STORE_TITLE
+
+
+def section_number(name):
+    """Klasör adındaki ilk sayı ("1. Bölüm", "Bölüm 2", "3 - Halk Edebiyatı"); sayı yoksa ya da 1…MAX_SECTION dışındaysa None."""
+    found = re.search(r"[0-9]+", name)
+    if not found:
+        return None
+    number = int(found.group())
+    return number if 1 <= number <= MAX_SECTION else None
+
+
+def section_folders(folder):
+    """Bölüm klasörleri [(bölüm, yol, ad)] (bölüm sırasıyla) ve kullanılmayacak alt klasörler (nedeniyle)."""
+    try:
+        names = sorted(n for n in os.listdir(folder) if not n.startswith(".") and os.path.isdir(os.path.join(folder, n)))
+    except OSError:
+        return [], []
+    folders, skipped = [], []
+    for name in names:
+        section = section_number(name)
+        if section is None:
+            skipped.append("%s klasörü: adında bölüm numarası yok (“%s” gibi olmalı)" % (name, section_folder_name(1)))
+        elif any(f[0] == section for f in folders):
+            skipped.append("%s klasörü: %d. bölüm için ikinci klasör" % (name, section))
+        else:
+            folders.append((section, os.path.join(folder, name), name))
+    return sorted(folders), skipped
 MIME = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "txt": "text/plain", "md": "text/markdown"}
 SETTLE_POLLS, SETTLE_PAUSE = 24, 5.0
@@ -224,67 +264,147 @@ class SourceSync:
             log("[kaynak] Kaynaklar klasoru acilamadi: %s" % e)
             return False
 
-    def saved(self, key):
-        state = self._states.get(key_id(key))
+    @staticmethod
+    def _state_id(key, scope):
+        return key_id(key) + ("#%d" % scope if scope > 0 else "")
+
+    def saved(self, key, scope=0):
+        """`scope` 0 ortak depodur ("Kaynaklar" klasörünün kendi dosyaları); 1… bölüm deposudur ("N. Bölüm" klasörü)."""
+        state = self._states.get(self._state_id(key, scope))
         if not state:
             return None
         full = new_state()
         full.update(state)
         return full
 
-    def _save(self, key, state):
+    def _save(self, key, state, scope=0):
         with self._lock:
-            self._states[key_id(key)] = state
+            self._states[self._state_id(key, scope)] = state
             try:
                 with open(self._path, "w", encoding="utf-8") as f:
                     json.dump(self._states, f, ensure_ascii=False)
             except OSError as e:
                 log("[kaynak] durum kaydedilemedi: %s" % e)
 
-    def store_for(self, key):
-        """Bu anahtarla cevap istenirken kullanılacak depo: seçenek açık ve depoda hazır kaynak varsa adı, yoksa None."""
+    def current_section(self):
+        """Ayarlar'da seçili bölüm (0: yalnız ortak kaynaklar)."""
+        try:
+            return int(self.s["source_section"])
+        except (KeyError, TypeError, ValueError):
+            return 0
+
+    def store_for(self, key, scope=0):
+        """Bu anahtarın bir deposu: seçenek açık ve depoda hazır kaynak varsa adı, yoksa None."""
         if not self.s["use_sources"]:
             return None
-        state = self.saved(key)
+        state = self.saved(key, scope)
         return state["store"] if state and state["store"] and state["active"] else None
 
+    def request_store(self, key):
+        """Cevap istenirken kullanılacak depolar: ortak depo ve seçili bölümün deposu (hazır olanlar), virgülle birleşik; yoksa None."""
+        names = [self.store_for(key)]
+        section = self.current_section()
+        if section > 0:
+            names.append(self.store_for(key, section))
+        names = [n for n in names if n]
+        return STORE_SEPARATOR.join(names) if names else None
+
+    def scopes(self):
+        """Eşitlenecek depolar [(bölüm, klasör, dosyalar, yüklenmeyecekler)], boş bölüm klasörleri ve kullanılmayacak alt klasörler.
+        Klasörü boşalmış ya da silinmiş ama deposu duran bölüm de listeye girer (deposu boşaltılsın)."""
+        root = self.folder
+        files, skipped = scan(root)
+        out = [(0, root, files, skipped)]
+        folders, unused = section_folders(root)
+        keys = [key for key, _ in key_groups(self.profiles())]
+
+        def stored(section):
+            return any((self.saved(key, section) or {}).get("store") for key in keys)
+
+        empty = []
+        for section, path, name in folders:
+            files, skipped = scan(path)
+            if not files and not skipped and not stored(section):
+                empty.append(name)
+                continue
+            out.append((section, path, files, ["%s › %s" % (name, t) for t in skipped]))
+        for section in range(1, MAX_SECTION + 1):
+            if stored(section) and not any(item[0] == section for item in out):
+                out.append((section, os.path.join(root, section_folder_name(section)), [], []))
+        return sorted(out, key=lambda item: item[0]), empty, unused
+
+    @staticmethod
+    def _scope_label(scope, sectioned):
+        if scope > 0:
+            return "%d. bölüm" % scope
+        return "Ortak" if sectioned else ""
+
     def note_rejection(self, key, error):
-        state = self.saved(key)
-        if not state:
-            return
-        state["rejected"] = error.message[:160]
-        if error.status == 404:
-            state.update(store="", active=[], uploaded={})
-        self._save(key, state)
+        """İstekte ortak depo ile seçili bölümün deposu birlikte gider; hangisinin geri çevrildiği bilinemediği için ikisine de işlenir."""
+        for scope in sorted({0, self.current_section()}):
+            state = self.saved(key, scope)
+            if not state or not state["store"]:
+                continue
+            state["rejected"] = error.message[:160]
+            if error.status == 404:
+                state.update(store="", active=[], uploaded={})
+            self._save(key, state, scope)
 
     def lines(self):
         """Ayarlardaki durum satırları (seçenek kapalıysa boş)."""
         if not self.s["use_sources"]:
             return []
-        files, skipped = scan(self.folder)
-        out = ["Klasör: " + self.folder, "Klasörde kaynak yok." if not files else "Klasörde %s." % summary(files)]
-        out += ["Yüklenmeyecek: " + s for s in skipped]
+        plan_, empty, unused = self.scopes()
+        sectioned = len(plan_) > 1
+        common = plan_[0]
+        out = ["Klasör: " + self.folder]
+        if sectioned:
+            out.append("Ortak (bütün bölümler için): " + ("kaynak yok." if not common[2] else summary(common[2]) + "."))
+            for scope, path, files, _ in plan_[1:]:
+                out.append("%d. bölüm (%s): %s" % (scope, os.path.basename(path), "kaynak yok." if not files else summary(files) + "."))
+        else:
+            out.append("Klasörde kaynak yok." if not common[2] else "Klasörde %s." % summary(common[2]))
+        if empty:
+            out.append("Boş bölüm klasörleri: " + ", ".join(empty))
+        out += ["Yüklenmeyecek: " + t for item in plan_ for t in item[3]]
+        out += ["Kullanılmayacak: " + t for t in unused]
+        section = self.current_section()
+        if section > 0 or sectioned:
+            known = any(item[0] == section for item in plan_) if section > 0 else True
+            out.append("Sorular şu kaynaklarla sorulacak: " + (
+                "yalnız ortak kaynaklar (bölüm seçilmedi)" if section == 0
+                else "ortak kaynaklar ve %d. bölümün kaynakları" % section if known
+                else "yalnız ortak kaynaklar (%d. bölümün klasöründe kaynak yok)" % section))
         groups = key_groups(self.profiles())
         if not groups:
             out.append("Gemini anahtarı yok: kaynaklar yüklenemez.")
         for key, members in groups:
-            text = state_text(self.saved(key), files)
-            out.append("%s: %s" % (group_label(members), text) if len(groups) > 1 else "Gemini deposu: " + text)
+            for scope, _, files, _ in plan_:
+                text = state_text(self.saved(key, scope), files)
+                owner = group_label(members) if len(groups) > 1 else "Gemini deposu"
+                label = self._scope_label(scope, sectioned)
+                out.append("%s: %s" % (owner + (", " + label if label else ""), text))
         return out
 
     def warning(self):
         """Tarama / gönderme başlarken gösterilecek uyarı; sorun yoksa ya da seçenek kapalıysa ""."""
         if not self.s["use_sources"]:
             return ""
-        files, _ = scan(self.folder)
-        if not files:
+        plan_, _, _ = self.scopes()
+        if not any(item[2] for item in plan_):
             return "Kaynaklara göre cevaplama açık ama Kaynaklar klasöründe dosya yok. Sorular kaynaksız cevaplanacak."
         groups = key_groups(self.profiles())
-        ready = [key for key, _ in groups if self.store_for(key)]
+        ready = [key for key, _ in groups if any(self.store_for(key, item[0]) for item in plan_)]
         if not ready:
             return "Kaynaklar Gemini'ye yüklenmemiş. Sorular kaynaksız cevaplanacak. Ayarlardan dosyaları senkronize edin."
-        stale = any(out_of_date(self.saved(key), files) or len((self.saved(key) or new_state())["active"]) < len(files) for key, _ in groups)
-        if stale:
+
+        def stale(key, item):
+            state = self.saved(key, item[0])
+            if not item[2] and state is None:
+                return False
+            return out_of_date(state, item[2]) or len((state or new_state())["active"]) < len(item[2])
+
+        if any(stale(key, item) for key, _ in groups for item in plan_):
             return "Kaynaklar senkronize değil: cevaplar depodaki kaynaklara göre verilecek. Ayarlardan dosyaları senkronize edin."
         return ""
 
@@ -309,35 +429,41 @@ class SourceSync:
             t.join(timeout)
 
     def _run(self):
-        folder = self.folder
-        files, skipped = scan(folder)
+        plan_, _, unused = self.scopes()
+        sectioned = len(plan_) > 1
         groups = key_groups(self.profiles())
-        log("[kaynak] senkron basladi: klasorde %s; %d ayri anahtar%s" % (
-            summary(files), len(groups), "; yuklenmeyecek: " + " | ".join(skipped) if skipped else ""))
+        skipped = [t for item in plan_ for t in item[3]] + unused
+        log("[kaynak] senkron basladi: %s; %d ayri anahtar%s" % (
+            "; ".join("%s %s" % ("%d. bolum" % item[0] if item[0] else ("ortak" if sectioned else "klasorde"), summary(item[2])) for item in plan_),
+            len(groups), "; yuklenmeyecek: " + " | ".join(skipped) if skipped else ""))
         texts = [] if groups else ["Senkron yapılamadı: Gemini API anahtarı girilmemiş."]
         for key, members in groups:
-            label = group_label(members) + ": " if len(groups) > 1 else ""
-            texts.append(label + report_text(self._sync(key, label, files, folder)))
+            for scope, folder, files, _ in plan_:
+                owner = group_label(members) if len(groups) > 1 else ""
+                scope_name = self._scope_label(scope, sectioned)
+                label = ", ".join(t for t in (owner, scope_name[:1].upper() + scope_name[1:]) if t)
+                label = label + ": " if label else ""
+                texts.append(label + report_text(self._sync(key, label, files, folder, scope)))
         self.busy, self.progress, self.report = False, "", texts
         log("[kaynak] senkron bitti: " + " | ".join(texts))
         if self.on_change:
             self.on_change()
 
-    def _sync(self, key, prefix, files, folder):
-        state = self.saved(key) or new_state()
+    def _sync(self, key, prefix, files, folder, scope=0):
+        state = self.saved(key, scope) or new_state()
         r = {"uploaded": [], "removed": 0, "unchanged": 0, "ready": [], "pending": 0, "failed": {}, "problem": "", "stopped": False}
         if not files and not state["store"]:
             state = new_state()
             state["date"] = time.time()
-            self._save(key, state)
+            self._save(key, state, scope)
             return r
         try:
             self.progress = prefix + "Gemini deposuna bakılıyor…"
-            store = G.source_store(state["store"], STORE_TITLE, key)
+            store = G.source_store(state["store"], store_title(scope), key)
             if store != state["store"]:
                 state["uploaded"] = {}
             state["store"] = store
-            self._save(key, state)
+            self._save(key, state, scope)
             remote = G.source_documents(store, key)
             p = plan(files, remote, state["uploaded"])
             log("[kaynak] %sdepo %s: %d belge; yuklenecek %d, silinecek %d, yerinde %d" % (
@@ -353,7 +479,7 @@ class SourceSync:
                     log("[kaynak] %sdepodan silindi: %s" % (prefix, doc["title"]))
                 except G.GeminiError as e:
                     log("[kaynak] %sdepodan silinemedi: %s (%s)" % (prefix, doc["title"], e.message))
-            self._save(key, state)
+            self._save(key, state, scope)
             r["unchanged"] = len(p["keep"])
             sent, failed = [], {}
             for i, file in enumerate(p["upload"]):
@@ -365,7 +491,7 @@ class SourceSync:
                         data = f.read()
                     name, done, error = G.upload_source(data, mime_type(file["name"]), file["name"], store, key)
                     state["uploaded"][file["name"]] = file["bytes"]
-                    self._save(key, state)
+                    self._save(key, state, scope)
                     sent.append(file)
                     log("[kaynak] %syuklendi (%d sn) %s" % (prefix, int(time.monotonic() - began), place))
                     problem = error or None
@@ -395,12 +521,12 @@ class SourceSync:
                     failed[f["name"]] = "depoda görünmüyor"
             state.update(active=active, pending=_pending(files, remote), failed={k: v for k, v in failed.items() if k not in active},
                          synced=files, problem="", rejected="", date=time.time())
-            self._save(key, state)
+            self._save(key, state, scope)
             r.update(uploaded=[f for f in sent if f["name"] not in state["failed"]], ready=[f for f in files if f["name"] in active],
                      pending=len(state["pending"]), failed=state["failed"])
         except G.GeminiError as e:
             state["problem"], state["date"] = e.message[:200], time.time()
-            self._save(key, state)
+            self._save(key, state, scope)
             log("[kaynak] %ssenkronize edilemedi: %s" % (prefix, state["problem"]))
             r["problem"] = state["problem"]
         return r

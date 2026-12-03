@@ -59,7 +59,7 @@ class App:
         self.voice.on_heard = self._voice_heard
         self.voice.on_command = self._voice_command
         self.sources = SourceSync(self.settings, self.dir, lambda: A.profiles(self.settings), busy_elsewhere=lambda: self.flow.busy)
-        self.service = A.AnswerService(self.settings, source_store=self.sources.store_for, on_source_rejected=self.sources.note_rejection)
+        self.service = A.AnswerService(self.settings, source_store=self.sources.request_store, on_source_rejected=self.sources.note_rejection)
         self.sources.on_change = self.service.sources_changed
         self.flow = Flow(self.settings, self.service, self.speaker, camera_live=self.live, source_warning=self.sources.warning)
         self.flow.on_speaking = self._speaking
