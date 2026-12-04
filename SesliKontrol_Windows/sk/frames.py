@@ -17,6 +17,16 @@ NEIGHBOR_SECONDS = 2.0      # çok bulanık kare, bu kadar yakınında daha net 
 REPEAT_DIFFERENCE = 1.2     # ardışık iki karenin imza farkı bundan küçükse "aynı görüntü" sayılır
 REPEAT_KEEP = 2             # aynı görüntünün en iyi bu kadar karesi kalır
 SIGNATURE = (24, 16)        # hareket / tekrar ölçümü için küçültülmüş parlaklık ızgarası
+# Kayma ölçümü (iPhone'daki FrameAnalysis.sharedArea ile aynı hesap): aynı saniyenin iki karesi aynı yeri mi gösteriyor?
+MOTION = (64, 36)           # küçük parlaklık görüntüsü (sütun, satır)
+MOTION_TOP = 2              # üstteki bu kadar satır (kameranın tarih / saat yazısı) ölçüme girmez
+MOTION_STEP = 4             # hücre içinde bu kadar pikselde bir örnek
+MOTION_BOX = 2              # ayrıntı: hücreden çevresindeki (2*BOX+1) karelik pencerenin ortalaması çıkarılır
+MOTION_MIN_SHARE = 0.3      # bundan az ortak alan veren kaymalar aranmaz
+MOVED_SHARE = 0.70          # iki karenin ortak alanı bundan azsa kamera hızlı kaymıştır: ikisi de gönderilir
+# Gerçek taramalarla ölçüldü (18, 19 ve 29 Kasım 2026; 5 tarama, 503 ardışık kare çifti; gerçek ortak alan görüntü eşleştirmeyle bulundu):
+# gerçek ortak alanı %70'in altındaki 60 çiftin 50'si yakalandı; bütün çiftlerin %22'si "kaymış" bulundu (yanlış alarm yalnız fazladan kare demektir).
+# Sözcük örtüşmesi ve 24x16'lık imza aynı veride işe yaramadı (ilinti +0,12 ve -0,57).
 
 
 def blockiness(gray, skip_top=0):
@@ -68,6 +78,55 @@ def difference(a, b):
     return float(np.abs(a - b).mean())
 
 
+def motion_thumb(gray):
+    """Kayma ölçümü için küçük parlaklık görüntüsü: MOTION ızgarasının hücre ortalamaları (uint8). Küçük görüntüde None."""
+    h, w = gray.shape
+    cols, rows = MOTION
+    ch, cw = h // rows, w // cols
+    if ch < 1 or cw < 1:
+        return None
+    cells = gray[:rows * ch, :cols * cw].reshape(rows, ch, cols, cw)[:, ::MOTION_STEP, :, ::MOTION_STEP].astype(np.int64)
+    return (cells.sum(axis=(1, 3)) // (cells.shape[1] * cells.shape[3])).astype(np.uint8)
+
+
+def motion_detail(thumb):
+    """Küçük görüntünün ayrıntısı: üst satırlar atılır, her hücreden çevresindeki pencerenin (görüntüye kırpılmış) ortalaması çıkarılır.
+    Böylece ışık farkı değil, yazının / şekillerin yeri karşılaştırılır."""
+    t = thumb[MOTION_TOP:].astype(np.float64)
+    h, w = t.shape
+    total = np.zeros((h + 1, w + 1))
+    total[1:, 1:] = t.cumsum(0).cumsum(1)
+    y0 = np.maximum(0, np.arange(h) - MOTION_BOX)
+    y1 = np.minimum(h, np.arange(h) + MOTION_BOX + 1)
+    x0 = np.maximum(0, np.arange(w) - MOTION_BOX)
+    x1 = np.minimum(w, np.arange(w) + MOTION_BOX + 1)
+    box = total[y1][:, x1] - total[y0][:, x1] - total[y1][:, x0] + total[y0][:, x0]
+    return t - box / ((y1 - y0)[:, None] * (x1 - x0)[None, :])
+
+
+def shared_area(a, b):
+    """İki karenin (küçük görüntülerinin) gösterdiği ORTAK alanın oranı (0–1): b, a'nın kaymış hali sayılır ve ortak alandaki ortalama
+    çarpımı (ilinti) en büyük yapan kayma aranır. Ölçülemezse (görüntü yok, düz sayfa) None."""
+    if a is None or b is None or a.shape != b.shape:
+        return None
+    da, db = motion_detail(a), motion_detail(b)
+    h, w = da.shape
+    pa = np.zeros((2 * h, 2 * w))
+    pb = np.zeros((2 * h, 2 * w))
+    pa[:h, :w], pb[:h, :w] = da, db
+    corr = np.fft.irfft2(np.fft.rfft2(pb) * np.conj(np.fft.rfft2(pa)), s=pa.shape)
+    ys, xs = np.arange(2 * h), np.arange(2 * w)
+    dy = np.where(ys < h, ys, ys - 2 * h)
+    dx = np.where(xs < w, xs, xs - 2 * w)
+    cells = (h - np.abs(dy))[:, None] * (w - np.abs(dx))[None, :]
+    usable = cells >= MOTION_MIN_SHARE * h * w
+    score = np.where(usable, corr / np.maximum(cells, 1), -np.inf)
+    at = np.unravel_index(int(np.argmax(score)), score.shape)
+    if not np.isfinite(score[at]) or score[at] <= 1e-9:
+        return None
+    return float(cells[at]) / float(h * w)
+
+
 def clean_score(sharp, block):
     return sharp / (1.0 + BLOCK_PENALTY * max(0.0, block - CLEAN_BLOCKINESS))
 
@@ -80,10 +139,11 @@ def encode_jpeg(rgb, quality=0.85):
 
 class Shot:
     """Seçilmiş bir kare."""
-    __slots__ = ("jpeg", "time", "sharp", "block", "clean", "sig", "valid")
+    __slots__ = ("jpeg", "time", "sharp", "block", "clean", "sig", "valid", "thumb")
 
-    def __init__(self, jpeg, t, sharp, block, clean, sig):
+    def __init__(self, jpeg, t, sharp, block, clean, sig, thumb=None):
         self.jpeg, self.time, self.sharp, self.block, self.clean, self.sig = jpeg, t, sharp, block, clean, sig
+        self.thumb = thumb              # kayma ölçümü için küçük görüntü (bkz. motion_thumb)
         self.valid = bool(clean) and block < DAMAGED_BLOCKINESS
 
     @property
@@ -122,13 +182,13 @@ class ScanCollector:
             self._slot = slot
         score = (1e12 if valid else 0.0) + clean_score(sharp, block)
         if self._best is None or score > self._best[0]:
-            self._best = (score, rgb, rel, sharp, block, clean, signature(gray, skip))
+            self._best = (score, rgb, rel, sharp, block, clean, signature(gray, skip), motion_thumb(gray))
         return True
 
     def _close(self):
         if self._best is not None:
-            _, rgb, rel, sharp, block, clean, sig = self._best
-            self.shots.append(Shot(encode_jpeg(rgb, self.quality), rel, sharp, block, clean, sig))
+            _, rgb, rel, sharp, block, clean, sig, thumb = self._best
+            self.shots.append(Shot(encode_jpeg(rgb, self.quality), rel, sharp, block, clean, sig, thumb))
             self._best = None
 
     def elapsed(self, now):
@@ -183,6 +243,28 @@ def thin(shots):
     return result, report
 
 
+def per_second(shots, sent=1):
+    """Gemini'ye saniyede en çok `sent` kare gider (kullanıcı kararı 3.12.2026: çekim değişmez, her saniyenin en iyisi gönderilir). Aynı
+    dilimin öteki karesi yalnız kamera hızlı kaydıysa (iki karenin ortak alanı MOVED_SHARE'den az; kullanıcı kararı 4.12.2026) ve sağlamsa
+    o da gider: atılsaydı sayfanın bir şeridi hiçbir karede kalmayabilirdi. Dönüş: (kalanlar, atılan kare sayısı, hızlı kayma yüzünden kalan)."""
+    kept, moved, groups = [], 0, {}
+    for s in shots:
+        groups.setdefault(int(s.time * sent + 1e-9), []).append(s)
+    for key in sorted(groups):
+        group = groups[key]
+        best = max(group, key=lambda x: x.score)        # eşitlikte ilk kare
+        for s in group:
+            if s is best:
+                kept.append(s)
+                continue
+            share = shared_area(s.thumb, best.thumb) if s.valid else None
+            if share is not None and share < MOVED_SHARE:
+                kept.append(s)
+                moved += 1
+    kept.sort(key=lambda x: x.time)
+    return kept, len(shots) - len(kept), moved
+
+
 def label(shot, rate, floor):
     """PDF sayfasının etiketi: karenin çekildiği zaman aralığı ve zayıfsa nedeni (Gemini'ye ipucu)."""
     step = 1.0 / rate
@@ -195,9 +277,14 @@ def label(shot, rate, floor):
     return text
 
 
-def build(shots, rate, thin_frames=True, title="Tarama"):
-    """Seçilen karelerden PDF. Dönüş: (pdf baytları, etiketler, rapor)."""
+def build(shots, rate, thin_frames=True, title="Tarama", sent=0):
+    """Seçilen karelerden PDF. `sent`: Gemini'ye saniyede en çok kaç kare gider (0: sınır yok; bkz. per_second); azaltmadan ÖNCE uygulanır.
+    Dönüş: (pdf baytları, etiketler, rapor)."""
+    spared = moved = 0
+    if sent and rate > sent:
+        shots, spared, moved = per_second(shots, sent)
     kept, report = thin(shots) if thin_frames else (list(shots), {"blurry": 0, "repeats": 0, "damaged": 0})
+    report["per_second"], report["moved"] = spared, moved
     floor = float(np.median([s.sharp for s in kept])) * BLUR_SHARE if kept else 0.0
     labels = [label(s, rate, floor) for s in kept]
     pdf = pdfwrap.jpegs_to_pdf([s.jpeg for s in kept], title=title) if kept else b""

@@ -76,6 +76,7 @@ DEFAULTS = {
     # ---- tarama (serbest tarama: kamera sayfaların üzerinde gezdirilir)
     "scan_seconds": 60,           # bir taramanın süresi
     "scan_rate": 2,               # saniyede seçilen kare
+    "sent_per_second": 1,         # Gemini'ye saniyede en çok giden kare (1 ya da 2); kamera hızlı kaydıysa ikinci kare de gider
     "thin_frames": True,          # benzer ve bulanık kareleri azalt
     "jpeg_quality": 0.85,
     "high_resolution": True,      # Gemini görüntüyü yüksek çözünürlükte okusun
@@ -104,7 +105,7 @@ DEFAULTS = {
     "local_dir": "",              # kayıt klasörü (boş = Belgelerim\Sesli Kontrol)
 }
 
-RANGES = {"stream_quality": (1, 2), "scan_seconds": (10, 300), "scan_rate": (1, 4), "jpeg_quality": (0.5, 0.95),
+RANGES = {"stream_quality": (1, 2), "scan_seconds": (10, 300), "scan_rate": (1, 4), "sent_per_second": (1, 2), "jpeg_quality": (0.5, 0.95),
           "wait_limit": (20, 600), "source_section": (0, 20), "pdf_pages": (1, 20), "answer_gap": (0, 10), "voice_threshold": (0.2, 0.95), "tts_rate": (-10, 10)}
 CHOICES = {"source": ("wifi", "webcam", "pdf"), "thinking": ("high", "auto"), "voice_engine": ("auto", "vosk", "windows"), "tts_engine": ("windows",)}
 NO_SPACE = ("p1_model", "p2_model", "p3_model", "p4_model", "p1_key", "p2_key", "p3_key", "p4_key")

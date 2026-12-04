@@ -1,4 +1,4 @@
-SESLI KONTROL - WINDOWS SURUMU 4.7
+SESLI KONTROL - WINDOWS SURUMU 4.8
 ==================================
 iPhone programinin son surumunun (885ddbc) Windows karsiligidir: ayni tarama duzeni, ayni Gemini talimati, ayni cevap
 bicimi (Soru N, sik sozcugu, cevap metni), ayni model sirasi ve "kaynaklara gore cevaplama".
@@ -41,6 +41,13 @@ DAHA DOGRU COZUM ICIN (4.1 ile geldi, Ayarlar > Gemini)
                            olunca her soru daha dikkatli cozulur. Parcalarin ucu birden sorulur, cevaplar belge sirasiyla
                            yazilir ve okunur. Bir parca cevaplanamazsa digerleri yine gelir; eksik sayfalar notlarda yazar.
   * Model basina bekleme : 240 saniyedir (yuksek dusunme duzeyi daha uzun surebilir).
+
+4.8 ILE GELENLER
+  * Gemini'ye giden kare : cekim degismez (saniyede secilen kare ayari ayni kalir); Gemini'ye her saniyenin en iyi karesi gider.
+                           Kamera o saniyede hizli kaydiysa (iki kare sayfanin farkli yerini gosteriyorsa) ikisi de gider ki arada
+                           serit kaybolmasin. 60 saniyelik taramada 120 yerine yaklasik 70-75 fotograf gider; PDF kuculur, yukleme
+                           kisalir. Ayarlar > Kamera ve tarama > "Gemini'ye giden kare (saniyede 1 ya da 2)": varsayilan 1; 2 ile
+                           eskisi gibi her yarim saniyenin karesi gider.
 
 4.7 ILE GELENLER
   * Sona alma suresi   : cevap vermeyen ya da 429 donduren model 30 dakika yerine 5 dakika sona alinir.

@@ -95,6 +95,7 @@ pre{white-space:pre-wrap;font:12px/1.4 Consolas,monospace;max-height:320px;overf
       <div class="f"><label>Görüntü</label><select data-k="stream_quality" data-int="1"><option value="1">Yüksek 1920×1080</option><option value="2">Düşük 640×360</option></select></div>
       <div class="f"><label>Tarama süresi (sn)</label><input type="number" data-k="scan_seconds" min="10" max="300"></div>
       <div class="f"><label>Saniyede seçilen kare</label><input type="number" data-k="scan_rate" min="1" max="4"></div>
+      <div class="f"><label>Gemini'ye giden kare (saniyede 1 ya da 2)</label><input type="number" data-k="sent_per_second" min="1" max="2"></div>
       <div class="f"><label>Benzer ve bulanık kareleri azalt</label><input type="checkbox" data-k="thin_frames" style="justify-self:start"></div>
       <p class="muted">Wi-Fi kamerada bilgisayar kameranın Wi-Fi ağına bağlı olmalıdır; Gemini'ye gönderim için ayrıca internet gerekir (kablo ya da telefondan USB ile).</p>
     </details>

@@ -204,9 +204,11 @@ class Flow:
         if not shots:
             raise G.GeminiError("Taramada hiç kare alınamadı. Kamera görüntüsünü denetleyin.", "error")
         self._set("preparing", "Kareler seçiliyor ve PDF hazırlanıyor…")
-        pdf, labels, report = F.build(shots, rate, bool(self.s["thin_frames"]), "Tarama")
-        self.scan_report = "%d kare ölçüldü (%d bozuk); %d kare seçildi (%d bozuk, %d bulanık, %d tekrar çıkarıldı); PDF %.1f MB" % (
-            collector.seen, collector.damaged, report["pages"], report["damaged"], report["blurry"], report["repeats"], len(pdf) / 1e6)
+        pdf, labels, report = F.build(shots, rate, bool(self.s["thin_frames"]), "Tarama", sent=int(self.s["sent_per_second"]))
+        self.scan_report = ("%d kare ölçüldü (%d bozuk); %d kare seçildi (%d bozuk, %d bulanık, %d tekrar çıkarıldı; saniyede %d kare ayarıyla "
+                            "%d kare gönderilmiyor, kamera hızlı kaydığı için %d kare fazladan gidiyor); PDF %.1f MB") % (
+            collector.seen, collector.damaged, report["pages"], report["damaged"], report["blurry"], report["repeats"],
+            int(self.s["sent_per_second"]), report["per_second"], report["moved"], len(pdf) / 1e6)
         log("[akis] " + self.scan_report)
         path = os.path.join(self._folder(), "tarama_%s.pdf" % time.strftime("%H%M%S"))
         with open(path, "wb") as f:

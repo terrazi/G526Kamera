@@ -109,6 +109,56 @@ def test_ayni_goruntunun_tekrari_ve_cok_bulanik_kare_azaltilir():
     assert F.thin(shots[:2])[0] == shots[:2]
 
 
+def scene(dx=0, dy=0):
+    """Kayma sınaması için yapay görüntü: (dx, dy) hücre kaymış aynı sahne (iPhone sınamasındaki desenin aynısı)."""
+    ys, xs = np.mgrid[0:36, 0:64]
+    x, y = xs + dx, ys + dy
+    return (((x * x * 3 + y * y * 5 + x * y * 7 + x * 11 + y * 13) % 61) * 3 + 30).astype(np.uint8)
+
+
+def test_iki_karenin_ortak_alani_kaymadan_bulunur():
+    from sk import frames as F
+    assert F.shared_area(scene(), scene()) == pytest.approx(1.0)
+    assert F.shared_area(scene(), scene(6)) == pytest.approx(58 / 64)
+    assert F.shared_area(scene(), scene(26)) == pytest.approx(38 / 64)
+    assert F.shared_area(scene(26), scene()) == pytest.approx(38 / 64)
+    assert F.shared_area(scene(), scene(0, 10)) == pytest.approx(24 / 34)
+    assert F.shared_area(scene(), scene(20, 8)) == pytest.approx((44 * 26) / (64 * 34))
+    flat = np.full((36, 64), 128, np.uint8)
+    assert F.shared_area(flat, flat) is None, "düz sayfada ölçülemez"
+    assert F.shared_area(None, scene()) is None
+    big = np.zeros((1080, 1920), np.uint8)
+    big[:, ::7] = 200
+    assert F.motion_thumb(big).shape == (36, 64) and F.motion_thumb(np.zeros((20, 20), np.uint8)) is None
+
+
+def test_saniyede_bir_kare_gider_kamera_hizli_kaydiysa_ikisi_de():
+    """Kullanıcı kararları 3 ve 4.12.2026: çekim değişmez, her saniyenin en iyisi gider; kamera hızlı kaydıysa ikinci kare de gider."""
+    from sk import frames as F
+    sig = np.zeros((16, 24), np.float32)
+
+    def shot(name, t, sharp, thumb, block=1.0, clean=True):
+        return F.Shot(name, t, sharp, block, clean, sig, thumb)
+
+    shots = [shot(b"a", 0.1, 500, scene(0)), shot(b"b", 0.6, 300, scene(4)),         # aynı yer: en neti (a) gider
+             shot(b"c", 1.2, 300, scene(10)), shot(b"d", 1.7, 500, scene(40)),       # kamera hızlı kaymış: ikisi de gider
+             shot(b"e", 2.3, 500, scene(50)), shot(b"f", 2.8, 900, scene(80), block=2.0, clean=False),   # öteki bozuk: gitmez
+             shot(b"g", 3.4, 100, None), shot(b"h", 3.9, 200, None),                 # ölçülemiyor: yalnız en iyisi
+             shot(b"i", 4.5, 100, scene(90))]                                        # saniyenin tek karesi
+    kept, spared, moved = F.per_second(shots, 1)
+    assert [s.jpeg for s in kept] == [b"a", b"c", b"d", b"e", b"h", b"i"] and spared == 3 and moved == 1
+    assert [s.jpeg for s in F.per_second(shots, 2)[0]] == [b"a", b"b", b"c", b"d", b"e", b"f", b"g", b"h", b"i"]
+    pdf_shots = [F.Shot(F.encode_jpeg(np.full((40, 60, 3), 200, np.uint8)), s.time, s.sharp, s.block, s.clean, s.sig, s.thumb) for s in shots]
+    assert F.build(pdf_shots, 2, False, sent=1)[2] == {"blurry": 0, "repeats": 0, "damaged": 0, "per_second": 3, "moved": 1, "pages": 6}
+    assert F.build(pdf_shots, 2, False, sent=2)[2]["pages"] == 9 and F.build(pdf_shots, 2, False)[2]["per_second"] == 0
+    assert F.build(pdf_shots, 1, False, sent=1)[2]["pages"] == 9, "saniyede zaten bir kare seçiliyorsa kural çalışmaz"
+
+
+def test_gonderilen_kare_ayari_varsayilan_bir():
+    from sk.settings import DEFAULTS, RANGES
+    assert DEFAULTS["sent_per_second"] == 1 and RANGES["sent_per_second"] == (1, 2)
+
+
 # ------------------------------------------------------------------ Gemini isteği ve model sırası
 def test_pdf_ve_talimat_ayri_parcalar_olarak_gider(fake, settings):
     from sk import answers as A
