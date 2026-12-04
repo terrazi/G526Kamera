@@ -35,6 +35,35 @@ final class PowerSavingTests: XCTestCase {
         return pipeline.store.frames(from: -1, to: 100).count
     }
 
+    /// Kullanıcı bildirimi 2026-12-04: "çekim yapıyor ama önizleme siyah". Katman bozulduysa, boşaltma istiyorsa ya da kare almıyorsa yeniden başlatılır
+    @MainActor
+    func testTheStuckPreviewLayerIsRestartedAndTheLogSaysWhatWasSeen() {
+        XCTAssertFalse(PreviewTally.shouldFlush(failed: false, needsFlush: false, notReadyFor: 0), "Sağlam katmana dokunulmaz")
+        XCTAssertFalse(PreviewTally.shouldFlush(failed: false, needsFlush: false, notReadyFor: VideoRenderer.stuckAfter - 0.1))
+        XCTAssertTrue(PreviewTally.shouldFlush(failed: true, needsFlush: false, notReadyFor: 0), "Bozulan katman (arka plandan dönüş)")
+        XCTAssertTrue(PreviewTally.shouldFlush(failed: false, needsFlush: true, notReadyFor: 0), "Boşaltma isteyen katman")
+        XCTAssertTrue(PreviewTally.shouldFlush(failed: false, needsFlush: false, notReadyFor: VideoRenderer.stuckAfter), "İki saniyedir kare almayan katman")
+        var tally = PreviewTally()
+        tally.shown = 300
+        XCTAssertFalse(tally.unusual, "Her şey yolundaysa günlüğe yazılmaz")
+        tally.skipped = 12
+        tally.flushes = 1
+        XCTAssertTrue(tally.unusual)
+        XCTAssertEqual(tally.line(seconds: 30, layerSize: CGSize(width: 343, height: 193), status: "çiziyor"),
+                       "[önizleme] son 30 sn: ekrana giden 300 kare, atlanan 12 (katman hazır değildi), katman yokken gelen 0, boşaltma 1; "
+                       + "katman boyutu 343×193, durum: çiziyor")
+        XCTAssertTrue(tally.line(seconds: 30, layerSize: nil, status: "katman yok").contains("katman boyutu yok"))
+        // Katman yokken ve varken kare göndermek çökmez; uygulama öne gelince yenileme de
+        let renderer = VideoRenderer()
+        renderer.enqueue(planarBuffer())
+        renderer.refresh()
+        let view = DisplayView(frame: CGRect(x: 0, y: 0, width: 320, height: 180))
+        renderer.attach(view.displayLayer)
+        for _ in 0..<3 { renderer.enqueue(planarBuffer()) }
+        renderer.refresh()
+        renderer.clear()
+    }
+
     func testSavingModeAnalyzesEveryOtherFrame() {
         XCTAssertEqual(analyzedCount(saving: false), 10)
         XCTAssertEqual(analyzedCount(saving: true), 5)

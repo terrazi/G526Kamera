@@ -216,6 +216,7 @@ final class AppEnvironment: ObservableObject {
     /// Uygulama öne gelince zamanlayıcı yeniden kurulur (arka planda zamanlayıcılar duraklar); duraklatılmışsa ses yoluna yeniden bakılır
     func appBecameActive() {
         tlog("[uygulama] öne geldi")
+        cameraController.renderer.refresh()   // arka planda bozulmuş olabilecek önizleme katmanı yeniden başlatılır
         isActive = true
         foreground.value = true
         syncDimming()
