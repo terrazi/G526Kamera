@@ -72,7 +72,7 @@ struct CameraSettingsSections: View {
                 Stepper(value: $camera.sentPerSecond, in: CameraSettings.sentPerSecondRange) {
                     Text("Gemini'ye giden kare: saniyede \(camera.sentPerSecond)")
                 }
-                HelpRow("Gemini'ye giden kare (varsayılan saniyede 1; 1 ya da 2): serbest taramada çekim iki değerde de aynıdır, her yarım saniyenin en net karesi ölçülür. 1 seçiliyken her saniyenin iki adayından EN İYİSİ gönderilir (60 saniyede en çok 60 fotoğraf; PDF yarıya iner, yükleme kısalır). 2 seçiliyken ikisi de gönderilir (60 saniyede en çok 120 fotoğraf). Cevaplar eksik kalıyorsa 2'yi, yükleme uzun sürüyorsa 1'i seçin.")
+                HelpRow("Gemini'ye giden kare (varsayılan saniyede 1; 1 ya da 2): serbest taramada çekim iki değerde de aynıdır, her yarım saniyenin en net karesi ölçülür. 1 seçiliyken her saniyenin iki adayından EN İYİSİ gönderilir; kamera o saniyede hızlı kaydıysa (iki kare sayfanın farklı yerini gösteriyorsa) ikisi de gönderilir ki arada şerit kaybolmasın (gerçek taramalarda saniyelerin yaklaşık beşte biri; 60 saniyede 70–75 fotoğraf, PDF yaklaşık %40 küçülür, yükleme kısalır). 2 seçiliyken ikisi de gönderilir (60 saniyede en çok 120 fotoğraf). Cevaplar eksik kalıyorsa 2'yi, yükleme uzun sürüyorsa 1'i seçin.")
             }
             Group {
                 Toggle("Otomatik zamanlı başlatma", isOn: $camera.autoStart)

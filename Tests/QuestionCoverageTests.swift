@@ -482,6 +482,78 @@ final class FrameThinningTests: XCTestCase {
         XCTAssertEqual(pool.thinReport(), SeriesPool.ThinReport())
     }
 
+    /// Kayma sınaması için yapay görüntü: (dx, dy) hücre kaymış aynı sahne (Windows sınamasındaki desenin aynısı)
+    private func scene(_ dx: Int = 0, _ dy: Int = 0) -> [UInt8] {
+        let columns = FrameAnalysis.motionColumns
+        var out = [UInt8](repeating: 0, count: columns * FrameAnalysis.motionRows)
+        for y in 0..<FrameAnalysis.motionRows {
+            for x in 0..<columns {
+                let sx = x + dx
+                let sy = y + dy
+                out[y * columns + x] = UInt8(((sx * sx * 3 + sy * sy * 5 + sx * sy * 7 + sx * 11 + sy * 13) % 61) * 3 + 30)
+            }
+        }
+        return out
+    }
+
+    /// Beklenen değerler Windows programındaki `shared_area` ve gerçek karelerde doğrulanmış kaba kuvvet hesabıyla aynıdır
+    func testTheSharedAreaOfTwoFramesIsFoundFromTheShift() throws {
+        XCTAssertEqual(try XCTUnwrap(FrameAnalysis.sharedArea(scene(), scene())), 1.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(FrameAnalysis.sharedArea(scene(), scene(6))), 58.0 / 64.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(FrameAnalysis.sharedArea(scene(), scene(26))), 38.0 / 64.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(FrameAnalysis.sharedArea(scene(26), scene())), 38.0 / 64.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(FrameAnalysis.sharedArea(scene(), scene(0, 10))), 24.0 / 34.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(FrameAnalysis.sharedArea(scene(), scene(20, 8))), (44.0 * 26.0) / (64.0 * 34.0), accuracy: 1e-9)
+        let flat = [UInt8](repeating: 128, count: FrameAnalysis.motionColumns * FrameAnalysis.motionRows)
+        XCTAssertNil(FrameAnalysis.sharedArea(flat, flat), "Düz sayfada kayma ölçülemez")
+        XCTAssertNil(FrameAnalysis.sharedArea([], scene()), "Küçük görüntüsü olmayan karede ölçülemez")
+    }
+
+    func testTheMotionThumbIsTheCellAverageOfTheLuma() {
+        // 128 x 72 görüntü: hücre 2 x 2 piksel, hücre başına tek örnek (sol üst piksel); satır uzunluğu (stride) genişlikten büyük
+        let width = 128, height = 72, stride = 130
+        var luma = [UInt8](repeating: 7, count: stride * height)
+        for y in 0..<height {
+            for x in 0..<width { luma[y * stride + x] = UInt8((x / 2 + (y / 2) * 3) % 200) }
+        }
+        let thumb = luma.withUnsafeBufferPointer { FrameAnalysis.motionThumb(luma: $0.baseAddress!, width: width, height: height, stride: stride) }
+        XCTAssertEqual(thumb.count, FrameAnalysis.motionColumns * FrameAnalysis.motionRows)
+        XCTAssertEqual(thumb[0], 0)
+        XCTAssertEqual(thumb[5], 5)
+        XCTAssertEqual(thumb[2 * FrameAnalysis.motionColumns + 9], 15)
+        XCTAssertEqual(thumb[35 * FrameAnalysis.motionColumns + 63], 168)
+        XCTAssertTrue(luma.withUnsafeBufferPointer { FrameAnalysis.motionThumb(luma: $0.baseAddress!, width: 40, height: 20, stride: stride) }.isEmpty)
+    }
+
+    /// Kullanıcı kararı 2026-12-04: kamera hızlı kaydıysa (aynı saniyenin iki karesi sayfanın farklı yerini gösteriyorsa) ikisi de gönderilir
+    func testWhenTheCameraMovedFastBothFramesOfTheSecondAreSent() {
+        func shot(_ id: UInt8, _ time: Double, chars: Int, thumb: [UInt8]) -> SeriesItem {
+            var result = item(id, time: time, words: words(1...40), chars: chars)
+            result.thumb = thumb
+            return result
+        }
+        var pool = SeriesPool()
+        pool.keepAll = true
+        pool.thinFrames = false
+        pool.onePerSecond = true
+        pool.add(shot(1, 0.1, chars: 500, thumb: scene(0)))
+        pool.add(shot(2, 0.6, chars: 300, thumb: scene(4)))     // aynı yer: yalnız iyisi (1) gider
+        pool.add(shot(3, 1.2, chars: 300, thumb: scene(10)))
+        pool.add(shot(4, 1.7, chars: 500, thumb: scene(40)))    // kamera hızlı kaymış (ortak alan 34/64): ikisi de gider
+        pool.add(shot(5, 2.3, chars: 100, thumb: []))
+        pool.add(shot(6, 2.8, chars: 200, thumb: []))           // ölçülemiyor: yalnız iyisi (6) gider
+        var invalid = shot(7, 3.2, chars: 900, thumb: scene(60))
+        invalid.problem = .blurry
+        XCTAssertFalse(SeriesPool.movedApart(invalid, shot(8, 3.7, chars: 100, thumb: scene(90))), "Geçersiz kare kamera kaymış olsa da gönderilmez")
+        XCTAssertTrue(SeriesPool.movedApart(shot(3, 1.2, chars: 300, thumb: scene(10)), shot(4, 1.7, chars: 500, thumb: scene(40))))
+        XCTAssertFalse(SeriesPool.movedApart(shot(2, 0.6, chars: 300, thumb: scene(4)), shot(1, 0.1, chars: 500, thumb: scene(0))))
+        let choice = pool.chosen(minPages: 0)
+        XCTAssertEqual(ids(choice.items), [1, 3, 4, 6])
+        XCTAssertEqual(choice.report, SeriesPool.ThinReport(dirty: 0, repeats: 0, blurry: 0, perSecond: 2, moved: 1))
+        XCTAssertEqual(ids(pool.selected(minPages: 0)), [1, 3, 4, 6])
+        XCTAssertEqual(pool.thinReport(), choice.report)
+    }
+
     func testASoundFrameBeatsADamagedOrInvalidOneInTheSameSecond() {
         var broken = item(1, time: 0.1, words: words(1...40), chars: 900)
         broken.damaged = true

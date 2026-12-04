@@ -169,6 +169,129 @@ enum FrameAnalysis {
         return blockiness(luma: base.assumingMemoryBound(to: UInt8.self), width: width, height: height, stride: stride, skipTop: skipTop)
     }
 
+    // MARK: - Kayma ölçümü (aynı saniyenin iki karesi aynı yeri mi gösteriyor)
+
+    /// Kayma ölçümünün küçük parlaklık görüntüsü: `motionColumns` x `motionRows` hücre ortalaması (bkz. `motionThumb`, `sharedArea`).
+    /// Gerçek taramalarla ölçüldü (18, 19 ve 29 Kasım 2026; 5 tarama, 503 ardışık kare çifti; gerçek ortak alan görüntü eşleştirmeyle bulundu):
+    /// gerçek ortak alanı %70'in altındaki 60 çiftin 50'si yakalandı, bütün çiftlerin %22'si "kaymış" bulundu (yanlış alarm yalnız fazladan kare
+    /// demektir). Aynı veride sözcük örtüşmesi (ilinti +0,12) ve 32x18'lik `signature` (ilinti -0,57) kaymayı ayırt edemedi.
+    static let motionColumns = 64
+    static let motionRows = 36
+    /// Üstteki bu kadar satır (kameranın saat yazısı) ölçüme girmez
+    static let motionTop = 2
+    /// Ayrıntı: her hücreden, çevresindeki (2 * motionBox + 1) karelik pencerenin ortalaması çıkarılır (ışık farkı değil, yazının yeri karşılaştırılsın)
+    static let motionBox = 2
+    /// Bundan az ortak alan veren kaymalar aranmaz
+    static let motionMinShare = 0.3
+
+    /// Parlaklık düzleminden küçük görüntü: hücre ortalamaları (hücre içinde 4 pikselde bir örnek). Görüntü çok küçükse boş
+    static func motionThumb(luma: UnsafePointer<UInt8>, width: Int, height: Int, stride: Int) -> [UInt8] {
+        let cellW = width / motionColumns
+        let cellH = height / motionRows
+        if cellW < 1 || cellH < 1 { return [] }
+        var out = [UInt8](repeating: 0, count: motionColumns * motionRows)
+        for gy in 0..<motionRows {
+            for gx in 0..<motionColumns {
+                var sum = 0
+                var count = 0
+                var y = gy * cellH
+                let yEnd = y + cellH
+                while y < yEnd {
+                    let row = luma + y * stride
+                    var x = gx * cellW
+                    let xEnd = x + cellW
+                    while x < xEnd {
+                        sum += Int(row[x])
+                        count += 1
+                        x += 4
+                    }
+                    y += 4
+                }
+                out[gy * motionColumns + gx] = UInt8(count > 0 ? sum / count : 0)
+            }
+        }
+        return out
+    }
+
+    /// Kare tamponundan `motionThumb`; ölçülemezse (düzlemsiz ya da çok küçük tampon) boş
+    static func motionThumb(_ pixelBuffer: CVPixelBuffer) -> [UInt8] {
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        guard CVPixelBufferGetPlaneCount(pixelBuffer) >= 1,
+              let base = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return [] }
+        let width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+        let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+        if width < 64 || height < 64 { return [] }
+        return motionThumb(luma: base.assumingMemoryBound(to: UInt8.self), width: width, height: height, stride: stride)
+    }
+
+    /// Küçük görüntünün ayrıntısı: üst `motionTop` satır atılır, her hücreden çevresindeki pencerenin (görüntüye kırpılmış) ortalaması çıkarılır.
+    /// Boyut: `motionColumns` x (`motionRows` - `motionTop`). Küçük görüntü beklenen boyutta değilse boş
+    static func motionDetail(_ thumb: [UInt8]) -> [Double] {
+        let w = motionColumns
+        let h = motionRows - motionTop
+        guard thumb.count == motionColumns * motionRows else { return [] }
+        var out = [Double](repeating: 0, count: w * h)
+        for y in 0..<h {
+            let y0 = max(0, y - motionBox)
+            let y1 = min(h, y + motionBox + 1)
+            for x in 0..<w {
+                let x0 = max(0, x - motionBox)
+                let x1 = min(w, x + motionBox + 1)
+                var sum = 0
+                for yy in y0..<y1 {
+                    for xx in x0..<x1 { sum += Int(thumb[(yy + motionTop) * w + xx]) }
+                }
+                out[y * w + x] = Double(thumb[(y + motionTop) * w + x]) - Double(sum) / Double((y1 - y0) * (x1 - x0))
+            }
+        }
+        return out
+    }
+
+    /// İki karenin (küçük görüntülerinin) gösterdiği ORTAK alanın oranı (0–1): `b`, `a`'nın kaymış hali sayılır ve ortak alandaki ortalama çarpımı
+    /// (ilinti) en büyük yapan kayma aranır. Ölçülemezse (küçük görüntü yok, düz sayfa) nil. Windows programındaki `shared_area` ile aynı hesaptır
+    static func sharedArea(_ a: [UInt8], _ b: [UInt8]) -> Double? {
+        let da = motionDetail(a)
+        let db = motionDetail(b)
+        if da.isEmpty || db.isEmpty { return nil }
+        let w = motionColumns
+        let h = motionRows - motionTop
+        let minCells = motionMinShare * Double(w * h)
+        var bestScore = 0.0
+        var bestCells = 0
+        var found = false
+        da.withUnsafeBufferPointer { pa in
+            db.withUnsafeBufferPointer { pb in
+                for dy in -(h - 1)...(h - 1) {
+                    let oh = h - abs(dy)
+                    let ya = dy >= 0 ? 0 : -dy
+                    let yb = dy >= 0 ? dy : 0
+                    for dx in -(w - 1)...(w - 1) {
+                        let ow = w - abs(dx)
+                        if Double(oh * ow) < minCells { continue }
+                        let xa = dx >= 0 ? 0 : -dx
+                        let xb = dx >= 0 ? dx : 0
+                        var sum = 0.0
+                        for y in 0..<oh {
+                            let ra = (ya + y) * w + xa
+                            let rb = (yb + y) * w + xb
+                            for x in 0..<ow { sum += pa[ra + x] * pb[rb + x] }
+                        }
+                        let score = sum / Double(oh * ow)
+                        if !found || score > bestScore {
+                            bestScore = score
+                            bestCells = oh * ow
+                            found = true
+                        }
+                    }
+                }
+            }
+        }
+        guard found, bestScore > 1e-9 else { return nil }
+        return Double(bestCells) / Double(w * h)
+    }
+
     // MARK: - Kare birleştirme denetimi (gölge/hayalet yazıyı önler)
 
     /// Kareden 2x2 ortalamalı parlaklık düzlemi (NV12'de Y düzlemi; BGRA'da hesaplanır).

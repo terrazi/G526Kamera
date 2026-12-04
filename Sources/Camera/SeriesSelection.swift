@@ -41,6 +41,9 @@ enum SeriesSelection {
     /// Çekim değişmez: her yarım saniyenin en net karesi yine ölçülür ve yazı tanımadan geçer; gönderilirken her saniyenin iki adayından iyisi seçilir.
     /// Gerçek günlük 2026-12-03: 60 sn'lik tarama 111 fotoğraf / 35 MB oldu, PDF 272 saniyede yüklenemedi
     static let sendSeconds: TimeInterval = 1.0
+    /// Aynı saniyenin iki karesinin ortak alanı (bkz. `FrameAnalysis.sharedArea`) bundan azsa kamera hızlı kaymıştır: ikisi de gönderilir (kullanıcı
+    /// kararı 2026-12-04; atılsaydı sayfanın bir şeridi hiçbir karede kalmayabilirdi). Gerçek taramalarda aynı saniyenin çiftlerinin %22'si böyledir
+    static let movedShare = 0.70
 
     // Temiz an ve tekrar azaltma (kullanıcı kararı 2026-11-19: "tüm tekrarları atmak yerine azaltabiliriz")
 
@@ -331,6 +334,8 @@ struct SeriesItem {
     var problem: SlotProblem?
     /// Blok ölçüsü (bkz. `FrameAnalysis.blockiness`); 1 civarı temiz
     var blockiness = 1.0
+    /// Kayma ölçümü için küçük parlaklık görüntüsü (bkz. `FrameAnalysis.motionThumb`); ölçülemediyse boş
+    var thumb: [UInt8] = []
 
     /// Yarı bozuk kare: bozuk eşiğini aşmamış ama belirgin biçimde bloklaşmış (bkz. `SeriesSelection.dirtyBlockiness`)
     var isDirty: Bool { return !damaged && blockiness >= SeriesSelection.dirtyBlockiness }
@@ -376,6 +381,8 @@ struct SeriesPool {
         var blurry = 0
         /// Saniyede bir kare kuralıyla gönderilmeyen kareler (aynı saniyenin daha iyi karesi gitti; bkz. `bestPerSecond`)
         var perSecond = 0
+        /// Kamera hızlı kaydığı için saniyenin en iyisinin YANINDA gönderilen kareler (bkz. `movedApart`)
+        var moved = 0
     }
 
     /// Serbest taramada her saniyeden yalnız en iyi kare gönderilir (bkz. `SeriesSelection.sendSeconds`). Kapalıyken (testlerin varsayılanı) her yarım
@@ -395,20 +402,41 @@ struct SeriesPool {
         return a.cleanRank > b.cleanRank
     }
 
-    /// Zaman sırasıyla verilen karelerden her saniyenin (çekimin başından sayılır) en iyisi, zaman sırasıyla
-    static func bestPerSecond(_ list: [SeriesItem], origin: TimeInterval) -> [SeriesItem] {
+    /// Kamera bu iki kare arasında hızlı kaymış mı: `other` sağlam ve geçerli, ikisinin ortak alanı `SeriesSelection.movedShare`'den az.
+    /// Ölçülemiyorsa (küçük görüntü yok, düz sayfa) false: yalnız en iyi kare gider
+    static func movedApart(_ other: SeriesItem, _ best: SeriesItem) -> Bool {
+        guard !other.damaged, other.problem == nil, let shared = FrameAnalysis.sharedArea(other.thumb, best.thumb) else { return false }
+        return shared < SeriesSelection.movedShare
+    }
+
+    /// Zaman sırasıyla verilen karelerden her saniyenin (çekimin başından sayılır) en iyisi ve, kamera hızlı kaydıysa (bkz. `movedApart`), o saniyenin
+    /// öteki karesi de; zaman sırasıyla. `moved`: en iyinin yanında kalan kare sayısı
+    static func perSecond(_ list: [SeriesItem], origin: TimeInterval) -> (kept: [SeriesItem], moved: Int) {
         var kept: [SeriesItem] = []
-        var current = Int.min
-        for item in list {
-            let second = Int(((item.time - origin) / SeriesSelection.sendSeconds).rounded(.down))
-            if second == current, let last = kept.last {
-                if better(item, than: last) { kept[kept.count - 1] = item }
-            } else {
-                kept.append(item)
-                current = second
+        var moved = 0
+        var index = 0
+        while index < list.count {
+            let second = Int(((list[index].time - origin) / SeriesSelection.sendSeconds).rounded(.down))
+            var end = index + 1
+            while end < list.count, Int(((list[end].time - origin) / SeriesSelection.sendSeconds).rounded(.down)) == second { end += 1 }
+            var bestAt = index
+            for at in index..<end where better(list[at], than: list[bestAt]) { bestAt = at }
+            for at in index..<end {
+                if at == bestAt {
+                    kept.append(list[at])
+                } else if movedApart(list[at], list[bestAt]) {
+                    kept.append(list[at])
+                    moved += 1
+                }
             }
+            index = end
         }
-        return kept
+        return (kept: kept, moved: moved)
+    }
+
+    /// `perSecond`'ın kalan kareleri
+    static func bestPerSecond(_ list: [SeriesItem], origin: TimeInterval) -> [SeriesItem] {
+        return perSecond(list, origin: origin).kept
     }
 
     /// Bu netliğin altındaki kare "çok bulanık"tır (bkz. `SeriesSelection.blurShare`); liste boşsa 0
@@ -553,12 +581,24 @@ struct SeriesPool {
     }
 
     /// Serbest taramada gönderilecek kareler (azaltmadan önce), zaman sırasıyla; `good`: aralarında geçerli kare var (yoksa eldekiler olduğu gibi gider)
-    private func freeScanList() -> (list: [SeriesItem], good: Bool, spared: Int) {
+    private func freeScanList() -> (list: [SeriesItem], good: Bool, spared: Int, moved: Int) {
         let good = items.filter { !$0.damaged && $0.problem == nil }
         let kept = (good.isEmpty ? items : good).sorted { $0.time < $1.time }
         // Saniyede bir kare: azaltmadan ÖNCE uygulanır (azaltma komşu karelere bakar; gönderilmeyecek kare komşu sayılmasın)
-        let list = onePerSecond ? SeriesPool.bestPerSecond(kept, origin: origin) : kept
-        return (list: list, good: !good.isEmpty, spared: kept.count - list.count)
+        guard onePerSecond else { return (list: kept, good: !good.isEmpty, spared: 0, moved: 0) }
+        let chosen = SeriesPool.perSecond(kept, origin: origin)
+        return (list: chosen.kept, good: !good.isEmpty, spared: kept.count - chosen.kept.count, moved: chosen.moved)
+    }
+
+    /// Serbest taramanın son seçimi ve raporu birlikte (kayma ölçümü bir kez yapılsın diye); öteki kiplerde `selected` ve boş rapor
+    func chosen(minPages: Int) -> (items: [SeriesItem], report: ThinReport) {
+        guard keepAll else { return (items: selected(minPages: minPages), report: ThinReport()) }
+        let free = freeScanList()
+        let thin = thinFrames && free.good ? SeriesPool.thinned(free.list) : nil
+        var report = thin?.report ?? ThinReport()
+        report.perSecond = free.spared
+        report.moved = free.moved
+        return (items: thin?.kept ?? free.list, report: report)
     }
 
     /// Serbest taramanın son seçiminde kaç kare azaltıldı (günlük için); azaltma kapalıysa ya da klasik seçimde sıfır
@@ -567,6 +607,7 @@ struct SeriesPool {
         let free = freeScanList()
         var report = thinFrames && free.good ? SeriesPool.thinned(free.list).report : ThinReport()
         report.perSecond = free.spared
+        report.moved = free.moved
         return report
     }
 
@@ -746,6 +787,8 @@ final class SeriesCollector {
         var thinnedBlurry = 0
         /// Saniyede bir kare kuralıyla gönderilmeyen kareler (bkz. `SeriesPool.bestPerSecond`)
         var sparedPerSecond = 0
+        /// Kamera hızlı kaydığı için saniyenin en iyisinin yanında gönderilen kareler (bkz. `SeriesPool.movedApart`)
+        var keptMoved = 0
     }
 
     struct Outcome {
@@ -1016,7 +1059,8 @@ final class SeriesCollector {
         }
         let item = SeriesItem(time: frame.time, jpeg: rendered.data, width: rendered.width, height: rendered.height,
                               sharpness: frame.sharpness, text: text, signature: frame.signature, damaged: damaged, slot: frame.slot, sub: frame.sub,
-                              problem: problem == .damaged ? nil : problem, blockiness: frame.blockiness)
+                              problem: problem == .damaged ? nil : problem, blockiness: frame.blockiness,
+                              thumb: FrameAnalysis.motionThumb(frame.buffer))
         lock.lock()
         let mergedBefore = pool.merged
         pool.add(item)
@@ -1051,12 +1095,14 @@ final class SeriesCollector {
         defer { lock.unlock() }
         var result = stats
         result.merged = pool.merged
-        let chosen = pool.selected(minPages: minPages)
-        let thinning = pool.thinReport()
+        let choice = pool.chosen(minPages: minPages)
+        let chosen = choice.items
+        let thinning = choice.report
         result.thinnedDirty = thinning.dirty
         result.thinnedRepeats = thinning.repeats
         result.thinnedBlurry = thinning.blurry
         result.sparedPerSecond = thinning.perSecond
+        result.keptMoved = thinning.moved
         let seen = numbers.sorted()
         // Yazı tanıma hiç çalışmadıysa (read == 0) teşhis konmaz: pencere sayısı 0 kalır
         var diagnosis = CaptureDiagnosis(windows: result.read, readableWindows: result.readable,
