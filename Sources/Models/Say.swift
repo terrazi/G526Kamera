@@ -87,6 +87,19 @@ enum Say {
         let shown = Array(missing.prefix(12))
         return base + " Cevabı olmayan sorular: \(QuestionComposer.listText(shown))" + (missing.count > shown.count ? " ve devamı." : ".")
     }
+    /// Denetçi (en iyi model) öndeki modelin bütün cevaplarını doğruladı (kullanıcı kararı 2026-12-04)
+    static func auditConfirmed(model: String, count: Int) -> String {
+        return "\(model) \(count) cevabın hepsini doğruladı."
+    }
+    /// Denetçinin farklı verdiği bir cevap: "Soru 4: önceki Bursa, yeni Denizli."
+    static func auditChange(number: Int, old: String, new: String) -> String {
+        return "Soru \(number): önceki \(old), yeni \(new)."
+    }
+    /// Denetçi bazı sorularda farklı cevap verdi: farklar söylenir (çoksa yalnız sayısı), ardından düzeltilen cevaplar okunur
+    static func auditDiffers(model: String, notes: [String]) -> String {
+        let list = notes.count <= 5 ? " " + notes.joined(separator: " ") : ""
+        return "\(model) \(notes.count) soruda farklı cevap verdi.\(list) Düzeltilen cevaplar okunuyor."
+    }
     /// Aynı numaralı soru yeniden cevaplandı: eski cevap ezildi (numara yanlış okunmuş olabilir; kullanıcı fark etsin)
     static func answerReplaced(_ number: Int) -> String {
         return "\(number) numaralı sorunun önceki cevabı yenisiyle değiştirildi."
@@ -622,6 +635,8 @@ enum Say {
             + (blurry ? "Görüntü bulanık; kamera sayfaya çok yakın ya da odak dışı olabilir. " : "Sayfa kadrajda olmayabilir. ")
             + "Kamerayı sayfaya doğrultup yeniden tarayın."
     }
+    /// Beklenen soruların hepsi şıklarıyla görüldüğü için tarama süre dolmadan bitti (kullanıcı kararı 2026-12-04)
+    static let seriesAllSeen = "Bütün sorular görüldü."
     /// Art arda `Timing.maxRejectedScans` tarama geri çevrildikten sonra yine kötü görünen tarama gönderilir (kural yanılıyorsa kullanıcı kilitlenmesin)
     static let seriesSentAnyway = "Tarama yine kötü görünüyor; bu kez gönderiliyor."
     /// Oturum bitti ama internet gelmedi

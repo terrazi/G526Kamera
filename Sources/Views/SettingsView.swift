@@ -70,8 +70,12 @@ struct SettingsView: View {
             HelpRow("Gemini sesi açıkken cevap internet varken üretilip kaydedilir, tekrar internetsiz çalışır; olmazsa telefonun sesi kullanılır.")
             Toggle("Çözüm kurallarını gönder", isOn: $settings.solveRules)
             HelpRow("Çözüm kuralları: açıkken (varsayılan) program her istekte Gemini'ye ayrıntılı çözüm kuralları da gönderir (genel dikkat, sayısal, Türkçe ve sözel, İngilizce, açıköğretim alan dersleri). Cevap biçimini değiştirmez ve cevabı geciktirmez. Kapalıyken istek önceki sürümdeki gibi gider.")
-            Toggle("Yüksek düşünme düzeyi (cevap gecikebilir)", isOn: $settings.deepThinking)
-            HelpRow("Yüksek düşünme düzeyi: varsayılan KAPALI. Açıkken sayfa taramasında Gemini'den en yüksek düşünme düzeyi istenir ve model başına bekleme 240 saniyeye çıkar. Kamera taramasında tek istekte onlarca kare gittiği için Gemini bu sürede cevaplayamayabilir; denemede cevap gelmediği görüldü. Cevap gelmezse kapatın.")
+            Group {
+                Toggle("Yüksek düşünme düzeyi (cevap gecikebilir)", isOn: $settings.deepThinking)
+                HelpRow("Yüksek düşünme düzeyi: varsayılan KAPALI. Açıkken sayfa taramasında Gemini'den en yüksek düşünme düzeyi istenir ve model başına bekleme 240 saniyeye çıkar. Kamera taramasında tek istekte onlarca kare gittiği için Gemini bu sürede cevaplayamayabilir; denemede cevap gelmediği görüldü. Cevap gelmezse kapatın.")
+                Toggle("En iyi model denetçi olsun (çift ücret)", isOn: $settings.auditBestModel)
+                HelpRow("Model düzeni: tarama önce EN SON CEVAP VEREN modele gider (cevap vermeyen modeller boşa beklenmez); o cevap vermezse sıradaki modele geçilir. “En iyi model denetçi olsun” açıkken (varsayılan) tarama aynı anda listenin üst sırasındaki en iyi modele de gider: hızlı modelin cevabı beklemeden okunur, en iyi modelin cevabı sonradan gelirse karşılaştırılır; aynıysa “doğruladı” denir, farklı cevaplar söylenir ve düzeltilip yeniden okunur. Denetçi yeni tarama gönderilene kadar (en çok 6 dakika) beklenir. Açıkken her tarama iki kez ücretlenir; bir model kota sınırına takılırsa denetçi 5 dakika kapanır. PDF bir kez yüklenir.")
+            }
             Toggle("Soruları verilen kaynaklara göre cevapla", isOn: $settings.useSources)
             if settings.useSources {
                 ForEach(model.sourceLines, id: \.self) { line in

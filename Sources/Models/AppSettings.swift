@@ -39,6 +39,8 @@ final class AppSettings: ObservableObject {
         static let useSources = "v4.useSources"
         static let solveRules = "v4.solveRules"
         static let deepThinking = "v4.deepThinking"
+        static let auditBestModel = "v4.auditBestModel"
+        static let lastAnsweredModel = "v4.lastAnsweredModel"
     }
 
     /// Kullanıcının verdiği kestirme adları. Uygulama ilk açıldığında (bir kez) ilgili alanlara yazılır; sonra Ayarlar'dan silinip
@@ -302,6 +304,20 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(deepThinking, forKey: Key.deepThinking) }
     }
 
+    /// En iyi model denetçi olsun (varsayılan AÇIK; kullanıcı kararı 2026-12-04): tarama, en son cevap veren (hızlı) modelle birlikte ondan üst
+    /// sıradaki en iyi modele de gider. Hızlı modelin cevabı beklemeden okunur; en iyi modelin cevabı sonradan gelirse farklı cevaplar düzeltilir.
+    /// Açıkken her tarama iki kez ücretlenir. Kapalıyken yalnız "en son cevap veren model ilk denenir" kuralı çalışır.
+    @Published var auditBestModel: Bool {
+        didSet { defaults.set(auditBestModel, forKey: Key.auditBestModel) }
+    }
+
+    /// Dosya yolunda en son cevap veren Gemini profili (ad ve model; anahtar yazılmaz): sıradaki taramada ilk o denenir, uygulama yeniden açılınca
+    /// da hatırlanır (bkz. `GeminiAnswerService.fileOrder`)
+    var lastAnsweredModel: String? {
+        get { return defaults.string(forKey: Key.lastAnsweredModel) }
+        set { defaults.set(newValue, forKey: Key.lastAnsweredModel) }
+    }
+
     /// Test sürerken (kırmızı uyarı yokken) ekran pil için kısılsın mı
     @Published var dimScreen: Bool {
         didSet { defaults.set(dimScreen, forKey: Key.dimScreen) }
@@ -356,6 +372,7 @@ final class AppSettings: ObservableObject {
         useSources = defaults.object(forKey: Key.useSources) as? Bool ?? false
         solveRules = defaults.object(forKey: Key.solveRules) as? Bool ?? true
         deepThinking = defaults.object(forKey: Key.deepThinking) as? Bool ?? false
+        auditBestModel = defaults.object(forKey: Key.auditBestModel) as? Bool ?? true
         clipboardMarker = defaults.object(forKey: ClipboardFlag.usesClipboardKey) as? Bool ?? true
         spokenWarnings = defaults.object(forKey: Key.spokenWarnings) as? Bool ?? true
         instantDetection = defaults.object(forKey: Key.instantDetection) as? Bool ?? true

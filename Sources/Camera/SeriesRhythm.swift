@@ -112,6 +112,43 @@ struct SeriesRhythm: Equatable {
         return best.count >= minSpokenRun ? best : []
     }
 
+    /// Taramayı erken bitirme (kullanıcı kararı 2026-12-04; gerçek günlük: 90. saniyede bölümün 20 sorusunun hepsi görülmüştü, tarama 30 sn daha sürdü ve
+    /// aynı sorulardan 31 fotoğraf daha gitti). En erken bu saniyede bakılır
+    static let earlyFinishAfter = 20
+
+    /// Beklenen sorulardan henüz şıklarıyla görülmeyenler (artan). Bir soru "görüldü" sayılır: en az iki karede soru olarak okundu (numara, kök, şık)
+    /// ve taramadaki soruların çoğunda görülen son şıkka kadar BÜTÜN şıkları karelerde görüldü (bkz. `QuestionCoverage`). Beklenen son şık henüz
+    /// belirlenemediyse hiçbiri görülmüş sayılmaz. Numara okunamazsa soru görülmemiş sayılır: tarama süresinde biter, erken bitmez.
+    static func unseen(targets: Set<Int>, coverage: QuestionCoverage) -> [Int] {
+        guard let top = coverage.expectedTop else { return targets.sorted() }
+        let needed = QuestionCoverage.letters.filter { $0 <= top }
+        var left: [Int] = []
+        for number in targets.sorted() {
+            guard let seen = coverage.checked[number], needed.allSatisfy({ seen.contains($0) }) else {
+                left.append(number)
+                continue
+            }
+        }
+        return left
+    }
+
+    /// Söylenecek "görülen sorular"ın tamamı: en az `minSpokenRun` numaralık BÜTÜN ardışık diziler (yalnız en uzunu değil). Gerçek günlük 2026-12-04:
+    /// 1–6 ve 8–12 görülmüşken yalnız "1 ile 6 arası" söylendi; kullanıcı numaraların çoğunun okunmadığını düşündü. Tek tük okunan sayılar yine söylenmez.
+    static func solidRuns(_ numbers: [Int]) -> [Int] {
+        var result: [Int] = []
+        var current: [Int] = []
+        for number in Array(Set(numbers)).sorted() {
+            if let last = current.last, number == last + 1 {
+                current.append(number)
+            } else {
+                if current.count >= minSpokenRun { result.append(contentsOf: current) }
+                current = [number]
+            }
+        }
+        if current.count >= minSpokenRun { result.append(contentsOf: current) }
+        return result
+    }
+
     /// Sayfa işe yaradıysa (ya da ikinci taramada da zayıf kaldıysa) söylenen yönlendirme. `seen`: görülen soru numaraları (varsa söylenir);
     /// `barelyMoved`: hareket takibi kameranın hep aynı yerde kaldığını ölçtü (bkz. `MotionSummary.barelyMoved`)
     /// `hint`: sayfa okundu ama kadraj düzeltilebilir (yazı bir kenarda kesiliyor, sayfa eğik…; bkz. `ShotIssue.mainHint`): sıradaki sayfa için söylenir.

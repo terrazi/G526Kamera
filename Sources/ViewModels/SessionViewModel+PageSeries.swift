@@ -106,6 +106,8 @@ extension SessionViewModel {
         connectionResetActive = true
         defer { connectionResetActive = false }
         deps.camera.subject = .question
+        // Erken bitirme: bölümün henüz cevaplanmamış soruları şıklarıyla görülünce tarama süre dolmadan biter (soru sayısı bilinmiyorsa kural çalışmaz)
+        deps.camera.setSeriesTargets(seriesTargets())
         let operation: (CameraCapturing, TimeInterval?) async -> Result<PageSeries, CameraFailure> = { camera, limit in
             await camera.captureSeries(seconds: seconds, connectLimit: limit)
         }
@@ -160,7 +162,7 @@ extension SessionViewModel {
                 keepPending(kept)
             }
             result = .success(PageSeries(shot: kept, planned: series.planned, failure: series.failure, readable: series.readable,
-                                         diagnosis: series.diagnosis, report: series.report))
+                                         diagnosis: series.diagnosis, report: series.report, endedEarly: series.endedEarly))
         }
         var cameraGaveUp = false
         if case .failure(let failure) = result, failure == .notConnected || failure == .noFrames, !Task.isCancelled, phase == .answering {
@@ -230,7 +232,8 @@ extension SessionViewModel {
                 // Çekimin teşhisi (bulanık, çok yakın, yazı yok, görünmeyen numaralar) aynı cümlede söylenir: kullanıcı bir sonraki çekimi buna göre düzeltir
                 let advice = series.diagnosis?.spoken ?? ""
                 if forcedScan { tlog("[kamera] tarama yine kötü görünüyor (\(series.diagnosis?.unsendableNote ?? "")); art arda \(Timing.maxRejectedScans) kez geri çevrildiği için bu kez gönderiliyor") }
-                let done = (forcedScan ? Say.seriesSentAnyway + " " : "")
+                if series.endedEarly { tlog("[kamera] tarama erken bitti: beklenen soruların hepsi görüldü") }
+                let done = (forcedScan ? Say.seriesSentAnyway + " " : "") + (series.endedEarly ? Say.seriesAllSeen + " " : "")
                     + Say.seriesDone(taken: taken, planned: series.planned, readable: series.readable) + (advice.isEmpty ? "" : " " + advice)
                 guard await speakNotice(done) else { return }   // kesildi: PDF bekliyor, onarımdan sonra gönderilir
                 // PDF bekleyenlerdedir: dinleme açılırken gönderilir (bkz. `beginListening`, `sendPendingShots`); cevaplar okunur, bitince yeni oturum sorulur
@@ -244,6 +247,15 @@ extension SessionViewModel {
                 await repairInternetAfterCamera(Say.seriesSavedOffline)
             }
         }
+    }
+
+    /// Erken bitirme hedefi: sınavın / bölümün soru sayısı biliniyorsa henüz cevaplanmamış soruların numaraları; bilinmiyorsa boş (erken bitirme yok)
+    func seriesTargets() -> Set<Int> {
+        let total = autoQuestionTotal
+        guard total > 0 else { return [] }
+        let first = sectionIndex > 1 ? 1 : max(1, cameraSettings.autoFirstNumber)   // sonraki bölümler 1'den numaralanır
+        guard first <= total else { return [] }
+        return Set(first...total).subtracting(answers.map { $0.number })
     }
 
     /// Oturum tam kesinti anında (kulaklık, arama, onarım) bitti: PDF klasöre yazılır ve onarımdan sonra gönderilir

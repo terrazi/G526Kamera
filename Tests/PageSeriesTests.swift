@@ -119,6 +119,61 @@ final class PageSeriesTests: XCTestCase {
         XCTAssertTrue(h.speaker.spoken.contains { $0.hasPrefix(Say.seriesSentAnyway) }, "\(h.speaker.spoken)")
     }
 
+    // MARK: Denetçi: en iyi modelin geç gelen cevabı (kullanıcı kararı 2026-12-04)
+
+    func testTheAuditorsDifferentAnswerIsAnnouncedAndTheAnswerIsCorrected() async {
+        let front = [FakeAnswering.reply(1, option: "Bursa", text: "Bir"), FakeAnswering.reply(2, option: "Adana", text: "İki")]
+        let h = harness(seriesResults: [series()], pageReplies: [.success(front)])
+        _ = await h.startListening()
+        reply(h, "başla")
+        let sent = await waitUntil(45) { h.vm.auditContext != nil }
+        XCTAssertTrue(sent, "\(h.speaker.spoken)")
+        guard let shot = h.vm.auditContext?.shot else { return }
+        // Denetçi 1. soruda aynı, 2. soruda farklı cevap verdi (öndeki modelin cevapları okunurken geldi)
+        h.vm.noteAudit(shot: shot, replies: [FakeAnswering.reply(1, option: "Bursa", text: "Bir"), FakeAnswering.reply(2, option: "Ceyhan", text: "İki")],
+                       model: "Argon")
+        let notice = Say.auditDiffers(model: "Argon", notes: [Say.auditChange(number: 2, old: "Adana", new: "Ceyhan")])
+        let corrected = await waitUntil(45) {
+            h.speaker.spoken.contains(notice) && h.vm.answers.first(where: { $0.number == 2 })?.option == "Ceyhan" && self.questionOpen(h)
+        }
+        XCTAssertTrue(corrected, "\(h.speaker.spoken)")
+        XCTAssertEqual(h.vm.answers.count, 2, "Düzeltme yeni soru eklemez")
+        XCTAssertEqual(h.vm.answers.first(where: { $0.number == 1 })?.option, "Bursa", "Aynı çıkan cevaba dokunulmaz")
+        XCTAssertEqual(h.vm.nextNumber, 3, "Düzeltilen eski soru sıradaki numarayı değiştirmez")
+        XCTAssertEqual(h.answering.pageCalls.count, 1, "Düzeltme için tarama yeniden gönderilmez")
+        XCTAssertTrue(h.speaker.spoken.contains { $0.contains("Soru 2, Ceyhan") }, "Düzeltilen cevap okunur: \(h.speaker.spoken)")
+        XCTAssertNil(h.vm.pendingAudit)
+        XCTAssertFalse(h.vm.auditReading)
+    }
+
+    func testWhenTheAuditorAgreesOnlyAConfirmationIsSaid() async {
+        let front = [FakeAnswering.reply(1, option: "Bursa", text: "Bir"), FakeAnswering.reply(2, option: "Adana", text: "İki")]
+        let h = harness(seriesResults: [series()], pageReplies: [.success(front)])
+        _ = await h.startListening()
+        reply(h, "başla")
+        let sent = await waitUntil(45) { h.vm.auditContext != nil }
+        XCTAssertTrue(sent)
+        guard let shot = h.vm.auditContext?.shot else { return }
+        h.vm.noteAudit(shot: shot, replies: front, model: "Argon")
+        let done = await waitUntil(45) { h.vm.pendingAudit == nil && h.vm.answers.count == 2 && self.questionOpen(h) }
+        XCTAssertTrue(done, "\(h.speaker.spoken)")
+        XCTAssertEqual(h.vm.auditDifferences(front).changed.count, 0)
+        XCTAssertEqual(h.vm.auditDifferences(front).same, 2)
+        XCTAssertFalse(h.speaker.spoken.contains { $0.contains("farklı cevap verdi") })
+        XCTAssertEqual(h.vm.answers.first(where: { $0.number == 2 })?.option, "Adana")
+    }
+
+    func testAnAuditorsAnswerForAnotherScanIsNotUsed() async {
+        let h = harness(seriesResults: [series()], pageReplies: [.success([FakeAnswering.reply(1, option: "Bursa", text: "Bir")])])
+        _ = await h.startListening()
+        reply(h, "başla")
+        let done = await waitUntil(45) { h.vm.answers.count == 1 && self.questionOpen(h) }
+        XCTAssertTrue(done)
+        h.vm.noteAudit(shot: UUID(), replies: [FakeAnswering.reply(1, option: "Ceyhan", text: "Bir")], model: "Argon")
+        XCTAssertNil(h.vm.pendingAudit, "Başka taramanın denetçi cevabı beklemeye alınmaz")
+        XCTAssertEqual(h.vm.answers.first?.option, "Bursa")
+    }
+
     func testYesStartsASessionAndAllTheAnswersOfTheSinglePdfAreReadInOrder() async {
         let h = harness(seriesResults: [series()],
                         pageReplies: [.success([FakeAnswering.reply(1), FakeAnswering.reply(2), FakeAnswering.reply(3)])])

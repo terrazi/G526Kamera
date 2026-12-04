@@ -146,6 +146,8 @@ struct PageSeries: Equatable {
     var diagnosis: CaptureDiagnosis?
     /// Deneme çekiminin raporu (rapor.txt); gerçek çekimde boş
     var report = ""
+    /// Beklenen soruların hepsi şıklarıyla görüldüğü için tarama süre dolmadan bitti (bkz. `CameraCapturing.setSeriesTargets`)
+    var endedEarly = false
 }
 
 /// Kamerayı açıp soruyu çeken bileşen. Gerçeği `CameraCaptureController` ile çalışır, testler sahtesini kullanır.
@@ -169,6 +171,9 @@ protocol CameraCapturing: AnyObject {
     /// kamerayı kapatır. Tek sınır süredir (sayfa sayısı yok); bütün fotoğraflar TEK PDF olur. Bağlanamazsa `.failure`; bağlanıp bir kısım fotoğraf
     /// alındıktan sonra kesilirse `.success` ve `failure` dolu döner (alınanlar kaybolmaz).
     func captureSeries(seconds: Int, connectLimit: TimeInterval?) async -> Result<PageSeries, CameraFailure>
+    /// Sıradaki toplu çekimde görülmesi beklenen sorular (bölümün henüz cevaplanmamış soruları). Hepsi şıklarıyla görülünce tarama süre dolmadan
+    /// biter (kullanıcı kararı 2026-12-04; bkz. `SeriesRhythm.unseen`). Boş: erken bitirme yok.
+    func setSeriesTargets(_ numbers: Set<Int>)
     /// Deneme çekimi (kullanıcı kararı 2026-11-17): toplu çekimle AYNI yoldan `seconds` sn çeker ama ayrıca video kaydeder; sonuç Gemini'ye GÖNDERİLMEZ,
     /// çağıran klasöre yazar. Bitince kamera kapanır. `PageSeries.shot.video` videodur, `report` rapordur.
     func captureTrial(seconds: Int, connectLimit: TimeInterval?) async -> Result<PageSeries, CameraFailure>
@@ -217,6 +222,7 @@ extension CameraCapturing {
     var phoneHasWiFiAddress: Bool { return true }
     func probe() async -> Bool { return false }
     func captureSeries(seconds: Int, connectLimit: TimeInterval?) async -> Result<PageSeries, CameraFailure> { return .failure(.unavailable) }
+    func setSeriesTargets(_ numbers: Set<Int>) {}
     func captureTrial(seconds: Int, connectLimit: TimeInterval?) async -> Result<PageSeries, CameraFailure> { return .failure(.unavailable) }
     func checkView() async -> ViewCheck? { return nil }
     var lastStreamSummary: String? { return nil }

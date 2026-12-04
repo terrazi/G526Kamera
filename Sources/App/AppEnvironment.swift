@@ -101,6 +101,13 @@ final class AppEnvironment: ObservableObject {
             sourceSync.noteRejection(key: profile.key, status: error.status, message: error.message)
             session?.warn("kaynak", Say.sourceRejected)
         }
+        // Model düzeni (kullanıcı kararı 2026-12-04): en son cevap veren model ilk denenir; en iyi model arka planda denetçidir
+        answering.auditEnabled = { settings.auditBestModel }
+        answering.loadLastAnswered = { settings.lastAnsweredModel }
+        answering.saveLastAnswered = { settings.lastAnsweredModel = $0 }
+        answering.onPageAudit = { [weak session] shot, replies, profile in
+            session?.noteAudit(shot: shot, replies: replies, model: profile.name)
+        }
         // Ücretli model kota / hız sınırına takılırsa (429) kulaklıktan söylenir: hangi sınır, ne zaman açılır (kullanıcı isteği 2026-12-03)
         answering.onQuotaHit = { [weak session] profile, error in
             session?.noteQuotaHit(model: profile.name, message: error.message)

@@ -43,6 +43,8 @@ extension SessionViewModel {
         // süre verilir, evrak gösterilmezse yeniden gönderilir (bkz. `autoStartGap`, `autoResend`)
         let autoWindow = autoMode && autoSequential && autoResendShot != nil
         if !cameraWaiting, !again, !autoWindow, resendablePending != nil, await sendPendingShots() { return }
+        // Denetçinin (en iyi modelin) cevabı geldiyse şimdi karşılaştırılır; fark varsa düzeltilen cevaplar okunur ve akış oradan sürer
+        if !again, await readAuditCorrections() { return }
         // Bekleyenlerin hepsi gönderilip cevapları alındı: bir kez söylenir, sonra canlı sorulara dönülür
         if !again, drainActive, resendablePending == nil {
             drainActive = false
@@ -412,6 +414,13 @@ extension SessionViewModel {
         }
         let shot = prepared
         queuedReplies = []   // yeni gönderim: önceki sayfadan kalan cevap yoktur
+        auditReading = false
+        // Yeni tarama gönderiliyor: önceki taramanın denetçisi artık beklenmez (aynı anda tek taramanın cevabı beklenir)
+        if auditContext?.shot != shot.id {
+            if pendingAudit != nil { tlog("[denetçi] önceki taramanın denetçi cevabı kullanılmadı: yeni tarama gönderiliyor") }
+            auditContext = nil
+            pendingAudit = nil
+        }
         pageBeingRead = nil
         pageSpokenAll = []
         pageReplyNumbers = []
@@ -433,7 +442,12 @@ extension SessionViewModel {
                           : (shot.passageMedia == nil ? Say.cameraSending : Say.cameraSendingWithPassage))
         }
         startAnswerWait()
-        answerWaitElapsed = -(shot.isPage ? Timing.seriesExtraWait : Timing.cameraExtraWait)   // fotoğraf + video hücresel veriyle yüklenir: V3'ün 180 sn sınırına bu kadar eklenir
+        // Fotoğraf + video hücresel veriyle yüklenir: V3'ün 180 sn sınırına ek süre girer. Taramada sınır, yüklemeye ve sıradaki BÜTÜN modellere
+        // yetecek kadardır (bkz. `Answering.pageBudget`): sabit 600 sn'lik sınır, yükleme uzayınca cevabı verecek modele sıra gelmeden doluyordu
+        var extra = shot.isPage ? Timing.seriesExtraWait : Timing.cameraExtraWait
+        if shot.isPage { extra = max(extra, deps.answering.pageBudget(capture: shot) - Timing.answerCap) }
+        answerWaitElapsed = -extra
+        answerWaitCap = Timing.answerCap + extra
         let fetch: () async throws -> GeminiReply = { [weak self] in
             guard let self = self else { throw CancellationError() }
             return try await self.sendWithRetry(shot, expected: expected)
@@ -456,6 +470,7 @@ extension SessionViewModel {
                     pageBeingRead = shot
                     pageSpokenAll = replies.map { $0.spoken }.filter { !$0.isEmpty }
                     pageReplyNumbers = replies.compactMap { $0.number }
+                    auditContext = AuditContext(shot: shot.id, section: sectionIndex, folder: sessionFolder)
                     tlog("[sayfa] Gemini sayfa için \(replies.count) cevap verdi (soru izi olan: \(replies.filter { !$0.trace.isEmpty }.count))")
                     reply = first
                 } else {

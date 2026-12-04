@@ -19,6 +19,37 @@ final class QuestionSpotterTests: XCTestCase {
         XCTAssertEqual(sight.shows(1, orLater: false), 1)
     }
 
+    /// Kullanıcı bildirimi 2026-12-04: "soru numaralarının çoğunu okuyamıyor". Yazı tanıma numarayı ayrı bir satır olarak verebilir
+    func testANumberReadAsItsOwnLineIsJoinedWithTheTextBesideIt() {
+        // "7." solda ayrı bir kutu; soru metni aynı hizada hemen sağında; şıklar altında
+        let rows: [(text: String, box: CGRect)] = [
+            (text: "7.", box: CGRect(x: 0.10, y: 0.80, width: 0.03, height: 0.04)),
+            (text: "Aşağıdakilerden hangisi örgütsel davranışın konusudur?", box: CGRect(x: 0.15, y: 0.80, width: 0.70, height: 0.04)),
+            (text: "A) Güdüleme", box: CGRect(x: 0.15, y: 0.75, width: 0.30, height: 0.04)),
+            (text: "B) Muhasebe", box: CGRect(x: 0.15, y: 0.70, width: 0.30, height: 0.04))
+        ]
+        let joined = QuestionSpotter.joinNumberRows(rows)
+        XCTAssertEqual(joined.count, 3)
+        XCTAssertEqual(joined.first?.text, "7. Aşağıdakilerden hangisi örgütsel davranışın konusudur?")
+        XCTAssertEqual(QuestionSpotter.sight(rows).numbers, [7], "Ayrı okunan numara soru metniyle birleşir ve soru sayılır")
+        XCTAssertEqual(QuestionSpotter.pieces(rows).first(where: { $0.isStrict })?.number, 7)
+        // Noktasız okunan numara da ("7") birleşir; sağında satır olmayan numara (sayfa numarası) birleşmez
+        var bare = rows
+        bare[0].text = "7"
+        XCTAssertEqual(QuestionSpotter.sight(bare).numbers, [7])
+        let alone: [(text: String, box: CGRect)] = [(text: "12", box: CGRect(x: 0.48, y: 0.05, width: 0.03, height: 0.03)),
+                                                   (text: "Bu testte 40 soru vardır.", box: CGRect(x: 0.10, y: 0.50, width: 0.60, height: 0.04))]
+        XCTAssertEqual(QuestionSpotter.joinNumberRows(alone).count, 2, "Başka hizadaki satırla birleşmez")
+        // Uzaktaki (başka sütundaki) satırla birleşmez
+        let far: [(text: String, box: CGRect)] = [(text: "7.", box: CGRect(x: 0.05, y: 0.80, width: 0.03, height: 0.04)),
+                                                 (text: "Sağ sütunun satırı burada başlıyor", box: CGRect(x: 0.55, y: 0.80, width: 0.40, height: 0.04))]
+        XCTAssertEqual(QuestionSpotter.joinNumberRows(far).count, 2)
+        // Günlük: başında rakam olup numara sayılmayan satır başları
+        XCTAssertEqual(QuestionSpotter.numberDoubts([(text: "7 Aşağıdakilerden hangisi", box: .zero), (text: "8. Aşağıdakilerden", box: .zero),
+                                                     (text: "A) Güdüleme", box: .zero), (text: "l2. Hangisi doğrudur", box: .zero)]),
+                       ["7 Aşağıdak", "l2. Hangis"])
+    }
+
     func testTheNumberAloneOrAHeadingOrANumberedNoteIsNotAQuestion() {
         XCTAssertEqual(QuestionSpotter.sight(lines(["1"])).numbers, [], "Sayfa numarası soru değildir")
         XCTAssertEqual(QuestionSpotter.sight(lines(["1. Bölüm", "Sözel Yetenek Testi", "Bu testte 40 soru vardır."])).numbers, [], "Başlığın altında şık yoktur")

@@ -107,6 +107,58 @@ enum QuestionSpotter {
         return (number, letters(String(text[range.upperBound...])))
     }
 
+    /// Yalnız numaradan oluşan satır: "7." / "7)" / "7"
+    private static let numberAlone = try? NSRegularExpression(pattern: "^\\s*(\\d{1,3})\\s?[\\.\\)]?\\s*$", options: [])
+    /// Tek başına okunan numara ile soru metni arasındaki en büyük yatay boşluk (kare genişliğinin oranı)
+    static let numberGap = 0.08
+
+    /// Yazı tanıma soru numarasını bazen ayrı bir satır olarak verir ("7." solda, soru metni sağında ayrı bir kutuda): numara tek başına kaldığı
+    /// için soru sayılmaz (kullanıcı bildirimi 2026-12-04: "soru numaralarının çoğunu okuyamıyor"). Yalnız numaradan oluşan satır, aynı hizada hemen
+    /// sağında başlayan satırla birleştirilir ("7. Aşağıdakilerden…"). Sağında satır yoksa (sayfa numarası gibi) dokunulmaz. Soru sayılmak için
+    /// yine kök metni ve altında en az iki şık aranır.
+    static func joinNumberRows(_ lines: [(text: String, box: CGRect)]) -> [(text: String, box: CGRect)] {
+        guard let pattern = numberAlone else { return lines }
+        var result = lines
+        var removed = Set<Int>()
+        for index in lines.indices {
+            let line = lines[index]
+            let whole = NSRange(line.text.startIndex..<line.text.endIndex, in: line.text)
+            guard let match = pattern.firstMatch(in: line.text, options: [], range: whole), match.numberOfRanges > 1,
+                  let range = Range(match.range(at: 1), in: line.text), let number = Int(line.text[range]), numberRange.contains(number) else { continue }
+            var partner: Int?
+            for other in lines.indices where other != index && !removed.contains(other) {
+                let box = lines[other].box
+                let gap = Double(box.minX - line.box.maxX)
+                guard gap >= -0.01, gap <= numberGap else { continue }
+                guard abs(Double(box.midY - line.box.midY)) <= Double(max(line.box.height, box.height)) * 0.6 else { continue }
+                guard numbered(lines[other].text) == nil, letters(lines[other].text) > 0 else { continue }
+                if let current = partner, lines[current].box.minX <= box.minX { continue }
+                partner = other
+            }
+            guard let found = partner else { continue }
+            result[found] = (text: "\(number). " + lines[found].text, box: lines[found].box.union(line.box))
+            removed.insert(index)
+        }
+        if removed.isEmpty { return lines }
+        var joined: [(text: String, box: CGRect)] = []
+        for index in result.indices where !removed.contains(index) { joined.append(result[index]) }
+        return joined
+    }
+
+    /// Günlük için: başında rakam olup soru numarası sayılmayan satırların ilk karakterleri. Telefonun numaraları nasıl okuduğu günlükten görülsün
+    /// diye yazılır ("7 Aşağıd", "12.", "l1. Aşağı" gibi): numara tanıma bunlara bakılarak düzeltilir
+    static func numberDoubts(_ lines: [(text: String, box: CGRect)], limit: Int = 3) -> [String] {
+        var result: [String] = []
+        for line in lines {
+            let text = line.text.trimmingCharacters(in: .whitespaces)
+            let start = text.prefix(2)
+            guard start.contains(where: { $0.isNumber }), numbered(text) == nil else { continue }
+            result.append(String(text.prefix(10)))
+            if result.count >= limit { break }
+        }
+        return result
+    }
+
     /// Satır bir şık harfiyle mi başlıyor ("A) …", "B. …")
     static func startsWithOption(_ text: String) -> Bool {
         guard let pattern = optionStart else { return false }
@@ -131,7 +183,8 @@ enum QuestionSpotter {
     }
 
     /// Satırlardan bakış sonucu (`frames` çağıran tarafından doldurulur). Kutular Vision ölçüsündedir (0–1, başlangıç sol alt).
-    static func sight(_ lines: [(text: String, box: CGRect)]) -> QuestionSight {
+    static func sight(_ raw: [(text: String, box: CGRect)]) -> QuestionSight {
+        let lines = joinNumberRows(raw)
         var sight = QuestionSight()
         var rows: [Row] = []
         var allOptions = Set<Character>()
@@ -377,7 +430,8 @@ extension QuestionSpotter {
     ///
     /// Şıkları görülmeye başlamış bir parçanın içinde satır başında rastlanan numara ancak sıradaki numaraysa (N + 1) ya da ardından yeni bir şık dizisi
     /// (A şıkkı) geliyorsa yeni soru sayılır: şık metninin satır başına düşen "7. yüzyılda" gibi bir sayı soruyu ikiye bölmesin.
-    static func pieces(_ lines: [(text: String, box: CGRect)]) -> [QuestionPiece] {
+    static func pieces(_ raw: [(text: String, box: CGRect)]) -> [QuestionPiece] {
+        let lines = joinNumberRows(raw)
         var rows: [PieceRow] = []
         for line in lines where letters(line.text) > 0 {
             rows.append(PieceRow(text: line.text, top: 1 - Double(line.box.maxY), minX: Double(line.box.minX), maxX: Double(line.box.maxX)))

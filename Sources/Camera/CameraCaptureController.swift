@@ -179,6 +179,10 @@ final class CameraCaptureController: ObservableObject, CameraCapturing {
 
     var renderer: VideoRenderer { return pipeline.renderer }
 
+    /// Sıradaki toplu çekimde görülmesi beklenen sorular (bkz. `CameraCapturing.setSeriesTargets`)
+    private var seriesTargets = Set<Int>()
+    func setSeriesTargets(_ numbers: Set<Int>) { seriesTargets = numbers }
+
     init(settings: CameraSettings) {
         self.settings = settings
         let pipeline = self.pipeline
@@ -1119,6 +1123,7 @@ final class CameraCaptureController: ObservableObject, CameraCapturing {
         }
         var second = 0
         var stalled = false
+        var endedEarly = false
         var reviewFrom = 0
         var redone = Set<Int>()
         var slowDownAt = -SeriesRhythm.slowDownEvery   // "yavaşlayın" uyarısının son söylendiği saniye
@@ -1185,7 +1190,7 @@ final class CameraCaptureController: ObservableObject, CameraCapturing {
                         // Sayfa okundu ama kadraj düzeltilebilir (yazı bir kenarda kesiliyor, sayfa eğik): sıradaki sayfa için söylenir
                         let framing = bad ? nil : ShotIssue.mainHint(q.issues, valid: q.valid)
                         if let framing = framing { tlog("[kamera] kadraj uyarısı: \(page). sayfada geçerli \(q.valid) karenin \(q.issues[framing] ?? 0) tanesinde \(framing.name)") }
-                        var text = SeriesRhythm.nextPageText(page: page, good: !bad, seen: SeriesRhythm.mainRun(seen), barelyMoved: motion?.barelyMoved ?? false,
+                        var text = SeriesRhythm.nextPageText(page: page, good: !bad, seen: SeriesRhythm.solidRuns(seen), barelyMoved: motion?.barelyMoved ?? false,
                                                              hint: framing, fault: bad ? ShotIssue.mainFaults(q.issues)?.first : nil)
                         // Sayfa işe yaradı ama karelerinin yarısı bozuk / yarı bozuk geldi: sıradaki sayfa için ne yapılacağı söylenir
                         if SeriesRhythm.isRough(valid: q.valid, damaged: q.damaged, blurry: q.blurry, dirty: q.dirty), second - slowDownAt >= SeriesRhythm.slowDownEvery {
@@ -1201,6 +1206,16 @@ final class CameraCaptureController: ObservableObject, CameraCapturing {
                 if reviewed { continue }
                 // Dilim bitti: kazananlar yazı tanımadan geçsin, sonra "geçerli kare var mı" bilinir (bozuk, bulanık ya da soru içermeyen kare geçerli sayılmaz)
                 if clock.endingSlotIndex(at: second) != nil { await collector.settle() }
+                // Erken bitirme (kullanıcı kararı 2026-12-04): beklenen soruların hepsi şıklarıyla görüldüyse süre beklenmez. Her dilim sonunda bakılır
+                if !trial, !seriesTargets.isEmpty, clock.endingSlotIndex(at: second) != nil, second >= SeriesRhythm.earlyFinishAfter, second < total {
+                    let left = SeriesRhythm.unseen(targets: seriesTargets, coverage: collector.coverageNow())
+                    if left.isEmpty {
+                        tlog("[kamera] erken bitirme: beklenen \(seriesTargets.count) sorunun hepsi şıklarıyla görüldü (\(second). saniye; süre \(total) sn idi); tarama bitiyor")
+                        endedEarly = true
+                        break
+                    }
+                    tlog("[kamera] erken bitirme denetimi (\(second). sn): beklenen \(seriesTargets.count) sorunun \(seriesTargets.count - left.count) tanesi şıklarıyla görüldü; kalan: \(left.map { String($0) }.joined(separator: ","))")
+                }
                 var lastProblem: SlotProblem?
                 switch clock.step(at: second, problem: { index in
                     lastProblem = collector.slotProblem(index)
@@ -1300,7 +1315,7 @@ final class CameraCaptureController: ObservableObject, CameraCapturing {
             let fit = PageDocument.fit(raw, budget: budget)
             return (PageDocument.make(jpegs: fit, title: "Toplu çekim"), fit.reduce(0) { $0 + $1.count })
         }.value
-        tlog("[kamera] toplu çekim: \(outcome.items.count) fotoğraf (\(best.width)×\(best.height), ham \(raw.reduce(0) { $0 + $1.count } / 1024) KB → \(fitted / 1024) KB) → PDF \(pdf.map { "\($0.count / 1024) KB" } ?? "kurulamadı")")
+        tlog("[kamera] toplu çekim: \(outcome.items.count) fotoğraf (\(best.width)×\(best.height), ham \(raw.reduce(0) { $0 + $1.count } / 1024) KB → \(fitted / 1024) KB) → PDF \(pdf.map { "\($0.count / 1024) KB" } ?? "kurulamadı"); JPEG kalitesi %\(Int((settings.jpegQuality * 100).rounded())), fotoğraf başına ortalama \(fitted / 1024 / max(1, outcome.items.count)) KB")
         var shot = CapturedQuestion(photo: best.jpeg)
         shot.pdf = pdf
         shot.pageCount = pdf == nil ? 0 : outcome.items.count
@@ -1317,7 +1332,7 @@ final class CameraCaptureController: ObservableObject, CameraCapturing {
         // Görüntü akışı kesildiyse oturum yarımdır (planlanan süre dolmadı); değilse "planlanan" = seçilen fotoğraf sayısı: seçim süreyle değil kaliteyle yapılır
         let failure: CameraFailure? = cutAt != nil ? .noFrames : nil
         return .success(PageSeries(shot: shot, planned: cutAt != nil ? total : outcome.items.count, failure: failure, readable: outcome.readable > 0,
-                                  diagnosis: outcome.diagnosis, report: report))
+                                  diagnosis: outcome.diagnosis, report: report, endedEarly: endedEarly))
     }
 
     // MARK: Yardımcılar

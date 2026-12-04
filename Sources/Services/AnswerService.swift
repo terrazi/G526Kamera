@@ -29,9 +29,15 @@ protocol Answering: AnyObject {
     func answer(capture: CapturedQuestion, expectedNumber: Int) async throws -> GeminiReply
     /// Toplu sayfa çekimi: bir çekim bir sayfadır; sayfadaki BÜTÜN sorular cevaplanır (her soru için bir cevap, Gemini'nin verdiği sırayla)
     func answerPage(capture: CapturedQuestion, expectedNumber: Int) async throws -> [GeminiReply]
+    /// Bir taramanın cevabı için ilk turun en uzun süresi (sn): yüklemeler + sıradaki bütün modellerin bekleme süreleri. 0: bilinmiyor
+    /// (çağıran kendi sabit sınırını kullanır). Bekleme sınırı bundan kısa olursa sıra cevap verecek modele gelmeden bırakılır (gerçek günlük
+    /// 2026-12-04 13:57: yükleme 198 + 240 + 150 sn = 588 sn; 600 sn'lik sınır doldu, cevabı verecek üçüncü model hiç denenmedi)
+    func pageBudget(capture: CapturedQuestion) -> TimeInterval
 }
 
 extension Answering {
+    func pageBudget(capture: CapturedQuestion) -> TimeInterval { return 0 }
+
     func answerPage(capture: CapturedQuestion, expectedNumber: Int) async throws -> [GeminiReply] {
         return [try await answer(capture: capture, expectedNumber: expectedNumber)]
     }
@@ -419,12 +425,172 @@ final class GeminiAnswerService: Answering {
     /// Kota anonsu model başına bu kadar sürede bir kez söylenir (model 5 dakikada bir yeniden denense de aynı cümle her seferinde yinelenmez)
     static let quotaTellEvery: TimeInterval = 1800
 
-    /// Dosya yolunun sırası: yuva sırası; yakın zamanda cevap vermeyen ya da kotası dolan profiller sona alınır (hepsi öyleyse sıra değişmez)
+    // MARK: Model düzeni: hızlı model önde, en iyi model arkada denetçi (kullanıcı kararı 2026-12-04)
+
+    /// Dosya yolunda en son cevap veren profil (bkz. `orderTag`): sıradaki taramada ilk o denenir. Gerçek günlükler 2026-12-03 ve 2026-12-04: ilk iki
+    /// ücretli model dörder denemenin hiçbirinde süresinde cevap vermedi, her taramada 240 + 150 sn boşa beklendi; cevabı hep üçüncü model verdi.
+    /// Uygulama yeniden açılınca da hatırlansın diye dışarıda saklanır (`loadLastAnswered` / `saveLastAnswered`)
+    private var lastAnswered: String?
+    var loadLastAnswered: () -> String? = { nil }
+    var saveLastAnswered: (String) -> Void = { _ in }
+
+    /// Saklanan profil etiketi: ad ve model (anahtar yazılmaz)
+    static func orderTag(_ profile: GeminiProfileInfo) -> String { return "\(profile.name)|\(profile.model)" }
+
+    /// Denetçi açık mı (ayar). Açıkken tarama öndeki modelle birlikte, ondan üst sıradaki en iyi modele de gider: öndeki modelin cevabı beklemeden
+    /// okunur; denetçinin cevabı sonradan gelirse `onPageAudit` ile bildirilir (farklı cevaplar düzeltilir). Her tarama iki kez ücretlenir.
+    var auditEnabled: () -> Bool = { false }
+    /// Öndeki model cevabını verdikten SONRA gelen denetçi cevabı: çekimin kimliği, cevaplar, denetçi profili
+    var onPageAudit: (UUID, [GeminiReply], GeminiProfileInfo) -> Void = { _, _, _ in }
+    /// Denetçinin cevabı en çok bu kadar beklenir (sn); yeni bir tarama gönderilince beklenmeden bırakılır
+    static let auditLimit: TimeInterval = 360
+    /// Denetçi bu kadar sürede cevap verdiyse sıradaki taramada öne o geçer (üst sıradaki model makul sürede cevap veriyorsa asıl cevabı o versin)
+    static let promoteWithin: TimeInterval = 180
+    /// Denetçi olarak cevap vermeyen model bu kadar süre yeniden denetçi yapılmaz: sıradaki taramada bir alt sıradaki model denetçi olur, hiçbiri
+    /// kalmazsa denetçisiz (tek ücretle) gidilir. Cevap vermeyen denetçi için her taramada çift ücret ödenmesin; zincirin 5 dakikalık sona alma
+    /// süresinden bağımsızdır (taramalar çoğu zaman 5 dakikadan seyrek gelir)
+    static let auditBackoff: TimeInterval = 1800
+
+    /// Süren (ya da bitmiş ama cevabı henüz kullanılmamış) denetçi isteği
+    private final class PageAudit {
+        let capture: UUID
+        let profile: GeminiProfileInfo
+        var task: Task<Void, Never>?
+        var chain: Task<[GeminiReply], Error>?
+        var replies: [GeminiReply]?
+        var finished = false
+        /// Öndeki model cevabını verdi: denetçinin cevabı düzeltme olarak bildirilir (vermediyse denetçinin cevabı asıl cevap olur)
+        var frontAnswered = false
+
+        init(capture: UUID, profile: GeminiProfileInfo) {
+            self.capture = capture
+            self.profile = profile
+        }
+    }
+
+    private var audit: PageAudit?
+    private var auditRestUntil: [String: Date] = [:]
+    /// Bir model kota / hız sınırı (429) döndürdüyse denetçi bu ana kadar kapalıdır: çift istek öndeki modelin kotasını yemesin
+    private var auditOffUntil = Date.distantPast
+    /// Son çekimin yükleme önbelleği: aynı çekim yeniden gönderilirken (cevapsız kaldı) ve denetçi için PDF baştan yüklenmez
+    /// (gerçek günlük 2026-12-04: aynı 42 MB'lik PDF iki gönderimde iki kez yüklendi: 198 sn ve 43 sn)
+    private var uploads: (capture: UUID, cache: GeminiUploadCache)?
+    /// Sınama kancası: verilirse PDF gerçek yükleme yerine bununla "yüklenir" (dönüş: dosya adresi; nil: yüklenemedi)
+    var uploader: ((Data, String) async -> String?)?
+    /// Süren yüklemeler (anahtar başına): öndeki model ile denetçi aynı anahtarı kullanıyorsa dosya bir kez yüklenir
+    private var uploading: [String: Task<String?, Never>] = [:]
+
+    /// Dosya yolunun sırası: en son cevap veren profil başta, sonra yuva sırası; yakın zamanda cevap vermeyen ya da kotası dolan profiller sonda
+    /// (hepsi öyleyse sıra değişmez)
     func fileOrder(_ usable: [GeminiProfileInfo]) -> [GeminiProfileInfo] {
         let t = now()
-        let fine = usable.filter { (slowUntil[$0.identity] ?? .distantPast) <= t }
+        var fine = usable.filter { (slowUntil[$0.identity] ?? .distantPast) <= t }
         let slow = usable.filter { (slowUntil[$0.identity] ?? .distantPast) > t }
-        return fine.isEmpty ? usable : fine + slow
+        if fine.isEmpty { return usable }
+        if let last = lastAnswered ?? loadLastAnswered(),
+           let at = fine.firstIndex(where: { GeminiAnswerService.orderTag($0) == last }), at > 0 {
+            let profile = fine.remove(at: at)
+            fine.insert(profile, at: 0)
+        }
+        return fine + slow
+    }
+
+    /// Bir taramanın cevabı için ilk turun en uzun süresi (bkz. `Answering.pageBudget`)
+    func pageBudget(capture: CapturedQuestion) -> TimeInterval {
+        let usable = GeminiProfiles.usable(profilesProvider())
+        guard !usable.isEmpty else { return 0 }
+        let bytes = capture.pdf?.count ?? 0
+        let keys = Set(usable.map { $0.key.trimmed }).count
+        let upload = bytes > GeminiAnswerService.fileUploadThreshold ? GeminiAnswerService.uploadLimit(bytes: bytes) * Double(keys) : 0
+        let first = deepThinkingEnabled() ? max(deepWait, GeminiAnswerService.fileModeLimit) : GeminiAnswerService.fileModeLimit
+        let rest = GeminiAnswerService.fileModeLimit * Double(usable.count - 1)
+        return upload + first + rest + (auditEnabled() ? GeminiAnswerService.auditLimit : 0) + 60
+    }
+
+    /// Süren denetçi isteğini bırakır (yeni tarama gönderiliyor): cevabı gelse de kullanılmaz
+    private func dropAudit(_ reason: String) {
+        guard let state = audit else { return }
+        if !state.finished { tlog("[denetçi] \(state.profile.name) beklenmiyor: \(reason)") }
+        state.task?.cancel()
+        audit = nil
+    }
+
+    /// Denetçiyi başlatır; nil: denetçi yok (kapalı, öndeki model zaten en iyisi, üst sıradakiler sona alınmış ya da kota koruması sürüyor).
+    /// Aynı çekim yeniden gönderiliyorsa süren denetçi kullanılır.
+    private func startAudit(capture: CapturedQuestion, body: Data, alternate: ((GeminiProfileInfo, GeminiClient) async -> Data?)?, deep: Bool) -> PageAudit? {
+        if let state = audit, state.capture == capture.id, !state.finished { return state }
+        audit = nil
+        guard auditEnabled(), now() >= auditOffUntil else { return nil }
+        let usable = GeminiProfiles.usable(profilesProvider())
+        guard let front = fileOrder(usable).first, let rank = usable.firstIndex(where: { $0.identity == front.identity }) else { return nil }
+        let t = now()
+        guard let profile = usable.prefix(rank).first(where: {
+            (slowUntil[$0.identity] ?? .distantPast) <= t && (auditRestUntil[$0.identity] ?? .distantPast) <= t
+        }) else { return nil }
+        let state = PageAudit(capture: capture.id, profile: profile)
+        audit = state
+        tlog("[denetçi] \(profile.name) aynı taramayı arka planda çözüyor (öndeki model: \(front.name)); en çok \(Int(GeminiAnswerService.auditLimit)) sn beklenir")
+        state.task = Task { [weak self] in
+            guard let self = self else { return }
+            let answer = await self.auditAnswer(profile: profile, body: body, alternate: alternate, deep: deep)
+            guard self.audit === state else { return }   // bırakıldı: yeni tarama gönderildi
+            state.finished = true
+            state.replies = answer?.replies
+            guard let replies = answer?.replies else {
+                if state.frontAnswered { self.audit = nil }
+                return
+            }
+            // Makul sürede cevap veren üst model sıradaki taramada öne geçer
+            if let seconds = answer?.seconds, seconds <= GeminiAnswerService.promoteWithin { self.noteAnswered(profile) }
+            if state.frontAnswered {
+                self.audit = nil
+                self.onPageAudit(state.capture, replies, profile)
+            } else {
+                tlog("[denetçi] \(profile.name) öndeki modelden önce cevap verdi: cevabı esas alınıyor")
+                state.chain?.cancel()
+            }
+        }
+        return state
+    }
+
+    /// Denetçinin tek isteği (yeniden deneme yok); cevap vermezse nil. Süresinde cevap vermeyen ya da 429 döndüren denetçi sona alınır: sıradaki
+    /// taramada denetçi olmaz (5 dakika). 429'da denetçi tümden kapanır (`auditOffUntil`).
+    private func auditAnswer(profile: GeminiProfileInfo, body: Data, alternate: ((GeminiProfileInfo, GeminiClient) async -> Data?)?,
+                             deep: Bool) async -> (replies: [GeminiReply], seconds: TimeInterval)? {
+        let client = makeClient(profile)
+        var sendBody = body
+        if let alternate = alternate, let fileBody = await alternate(profile, client) { sendBody = fileBody }
+        let began = now()   // yüklemeden sonra: süre yalnız modelin cevaplamasıdır
+        var store: String?
+        if !sourceRefused.contains(profile.identity), let name = sourceStore(profile)?.trimmed, !name.isEmpty { store = name }
+        do {
+            let object = try await send(client, profile, body: sendBody, store: store, solve: solveRulesEnabled(), deep: deep,
+                                        timeout: GeminiAnswerService.auditLimit + GeminiAnswerService.inlineAllowance(bytes: sendBody.count))
+            let parsed = GeminiAnswerService.parsePage(try GeminiAnswerService.replyText(from: object))
+            if parsed.isEmpty || (parsed.count == 1 && parsed[0].spoken.isEmpty) { throw GeminiError("Gemini cevap satırı vermedi.", .empty) }
+            slowUntil[profile.identity] = nil
+            let seconds = now().timeIntervalSince(began)
+            tlog("[denetçi] \(profile.name) (\(profile.model)) \(Int(seconds)) sn'de \(parsed.count) cevap verdi")
+            let replies = parsed.map { item in
+                GeminiReply(number: item.number, option: item.option, text: item.text, spoken: item.spoken, model: profile.model, trace: item.trace)
+            }
+            return (replies: replies, seconds: seconds)
+        } catch let error as GeminiError {
+            tlog("[denetçi] \(profile.name) (\(profile.model)) \(Int(now().timeIntervalSince(began))) sn sonra cevapsız: "
+                 + (error.timedOut ? "süre doldu" : (error.status > 0 ? "HTTP \(error.status)" : "hata")) + " (\(String(error.message.prefix(140))))")
+            auditRestUntil[profile.identity] = now().addingTimeInterval(GeminiAnswerService.auditBackoff)
+            if error.timedOut || error.status == 429 { slowUntil[profile.identity] = now().addingTimeInterval(GeminiAnswerService.slowPenalty) }
+            if error.status == 429 {
+                auditOffUntil = now().addingTimeInterval(GeminiAnswerService.slowPenalty)
+                if !profile.free, (quotaToldUntil[profile.identity] ?? .distantPast) <= now() {
+                    quotaToldUntil[profile.identity] = now().addingTimeInterval(GeminiAnswerService.quotaTellEvery)
+                    onQuotaHit(profile, error)
+                }
+            }
+            return nil
+        } catch {
+            return nil   // bırakıldı (iptal)
+        }
     }
 
     init(profiles: @escaping () -> [GeminiProfileInfo],
@@ -580,6 +746,15 @@ final class GeminiAnswerService: Answering {
     /// Toplu sayfa çekimi: sayfadaki bütün soruların cevabı (kare hızı ayarı reddedilirse ayarsız bir kez daha denenir, `answer(capture:)` gibi)
     func answerPage(capture: CapturedQuestion, expectedNumber: Int) async throws -> [GeminiReply] {
         guard !GeminiProfiles.usable(profilesProvider()).isEmpty else { throw GeminiError(Say.noKeyShort, .key) }
+        // Yeni tarama gönderiliyor: önceki taramanın hâlâ beklenen denetçisi bırakılır (aynı anda tek taramanın cevabı beklenir; cevaplar karışmaz)
+        if let old = audit, old.capture != capture.id { dropAudit("yeni tarama gönderiliyor") }
+        // Bu çekimin denetçisi önceki gönderimde cevap verdi ama öndeki model cevap vermeden bekleme bırakılmıştı: cevabı şimdi kullanılır
+        if let state = audit, state.capture == capture.id, state.finished, let ready = state.replies {
+            audit = nil
+            tlog("[denetçi] \(state.profile.name) bu çekimi önceki gönderimde cevaplamıştı: cevabı kullanılıyor")
+            noteAnswered(state.profile)
+            return ready
+        }
         let body = try GeminiAnswerService.captureBody(capture, expectedNumber: expectedNumber, page: true)
         // 75 fotoğraflık PDF (≈16 MB) hücresel veriyle yüklenir ve çok görüntü okunur: model başına bekleme iki katıdır (üç katıydı)
         let usual = capture.pageCount > 20 ? captureLimit * 2 : captureLimit
@@ -589,25 +764,83 @@ final class GeminiAnswerService: Answering {
         // Büyük PDF (sıkıştırılmamış kareler): önce dosya olarak yüklenir, isteğe adresi girer; yüklenemezse PDF isteğin içinde gider
         var alternate: ((GeminiProfileInfo, GeminiClient) async -> Data?)?
         if largeFiles(), let pdf = capture.pdf, pdf.count > GeminiAnswerService.fileUploadThreshold {
-            let cache = GeminiUploadCache()
+            // Aynı çekimde yüklenen dosya yeniden kullanılır; önceki gönderimde yüklenemeyen anahtar yeniden denenir
+            if uploads?.capture != capture.id { uploads = (capture: capture.id, cache: GeminiUploadCache()) }
+            let cache = uploads?.cache ?? GeminiUploadCache()
+            cache.failed.removeAll()
             alternate = { [weak self] profile, client in
                 guard let self = self else { return nil }
                 return await self.fileBody(capture: capture, pdf: pdf, expectedNumber: expectedNumber, profile: profile, client: client, cache: cache)
             }
         }
-        // Dosya yolunda modeller her zaman kullanıcının sırasıyla (en güçlüsü önce) denenir: "dinlenme" sırayı değiştirmez (istek küçük olduğu için
-        // yoğun ya da kotası dolmuş model çabuk hata verir, boşa yükleme olmaz). Gerçek günlük 2026-11-18 23:18 ve 23:25: iki güçlü model hiç
-        // denenmeden cevap en zayıf modelden geldi ve dil bilgisi sorularında yanıldı
+        // Dosya yolunun sırası (bkz. `fileOrder`): en son cevap veren model başta, sonra kullanıcının sırası (en güçlüsü önce); "dinlenme" sırayı
+        // değiştirmez. Önceki kural (2026-11-18: hep kullanıcının sırası; iki güçlü model hiç denenmeden cevap en zayıf modelden gelmiş ve dil bilgisi
+        // sorularında yanılmıştı) güçlü modeller cevap vermeyince her taramada dakikalarca bekletti (2026-12-03 / 04). Yeni düzende güçlü modeller
+        // arka planda denetçi olarak yine sorulur (bkz. `startAudit`): cevap verirlerse cevabı düzeltirler, makul sürede verirlerse öne geçerler
         let fileMode = alternate != nil
         do {
-            return try await runChain(body: body, limit: fileMode ? max(limit, GeminiAnswerService.fileModeLimit) : limit,
-                                      alternate: alternate, slotOrder: fileMode, deep: deep,
-                                      usualLimit: fileMode ? max(usual, GeminiAnswerService.fileModeLimit) : usual,
-                                      parse: GeminiAnswerService.parsePage)
+            guard fileMode else {
+                return try await runChain(body: body, limit: limit, deep: deep, usualLimit: usual, parse: GeminiAnswerService.parsePage)
+            }
+            return try await answerPageViaFile(capture: capture, body: body, alternate: alternate, deep: deep,
+                                               limit: max(limit, GeminiAnswerService.fileModeLimit),
+                                               usual: max(usual, GeminiAnswerService.fileModeLimit))
         } catch let error as GeminiError where error.status == 400 && error.kind == .http && capture.sendsFrameRate {
             tlog("[kamera] kare hızı ayarıyla sayfa isteği reddedildi (\(error.message)); ayarsız yeniden deneniyor")
             return try await runChain(body: try GeminiAnswerService.captureBody(capture, expectedNumber: expectedNumber, fps: nil, page: true),
                                       limit: limit, deep: deep, usualLimit: usual, parse: GeminiAnswerService.parsePage)
+        }
+    }
+
+    /// Dosya yolu: öndeki modellerin zinciri ve (açıksa) arka plandaki denetçi birlikte çalışır. Zincir cevap verirse o döner ve denetçi arkada sürer
+    /// (cevabı `onPageAudit` ile bildirilir). Denetçi zincirden ÖNCE cevap verirse zincir bırakılır ve denetçinin cevabı döner. Zincirin hiçbir modeli
+    /// cevap vermezse denetçi süresi dolana kadar beklenir. Çağıran beklemeyi bırakırsa (iptal) zincir durur; denetçi sürer ve aynı çekim yeniden
+    /// gönderildiğinde cevabı kullanılır.
+    private func answerPageViaFile(capture: CapturedQuestion, body: Data, alternate: ((GeminiProfileInfo, GeminiClient) async -> Data?)?, deep: Bool,
+                                   limit: TimeInterval, usual: TimeInterval) async throws -> [GeminiReply] {
+        let state = startAudit(capture: capture, body: body, alternate: alternate, deep: deep)
+        let excluded = state?.profile.identity
+        let chain = Task { [weak self] () throws -> [GeminiReply] in
+            guard let self = self else { throw CancellationError() }
+            return try await self.runChain(body: body, limit: limit, alternate: alternate, slotOrder: true, deep: deep, usualLimit: usual,
+                                           excluding: excluded, parse: GeminiAnswerService.parsePage)
+        }
+        state?.chain = chain
+        do {
+            let replies = try await withTaskCancellationHandler(operation: { try await chain.value }, onCancel: { chain.cancel() })
+            if let state = state, audit === state {
+                if state.finished, let better = state.replies {
+                    // İkisi de cevap verdi (denetçi az önce bitti): üst modelin cevabı esas alınır
+                    audit = nil
+                    noteAnswered(state.profile)
+                    return better
+                }
+                state.frontAnswered = true
+                if state.finished { audit = nil }   // denetçi cevapsız bitmişti
+            }
+            return replies
+        } catch {
+            guard let state = state, audit === state, !Task.isCancelled else { throw error }
+            if !state.finished {
+                tlog("[denetçi] öndeki modeller cevap vermedi; \(state.profile.name) bekleniyor")
+                await state.task?.value
+            }
+            guard audit === state, let better = state.replies else {
+                if audit === state { audit = nil }
+                throw error
+            }
+            audit = nil
+            noteAnswered(state.profile)
+            return better
+        }
+    }
+
+    /// Dosya yolunda cevap veren profil kaydedilir: sıradaki taramada ilk o denenir (bkz. `fileOrder`)
+    private func noteAnswered(_ profile: GeminiProfileInfo) {
+        let tag = GeminiAnswerService.orderTag(profile)
+        if lastAnswered != tag {
+            lastAnswered = tag
+            saveLastAnswered(tag)
         }
     }
 
@@ -618,25 +851,49 @@ final class GeminiAnswerService: Answering {
         if key.isEmpty || cache.failed.contains(key) || Task.isCancelled { return nil }
         var uri = cache.uris[key]
         if uri == nil {
-            let limit = GeminiAnswerService.uploadLimit(bytes: pdf.count)
-            tlog("[gemini] büyük PDF (\(String(format: "%.1f", Double(pdf.count) / 1_000_000)) MB) dosya olarak yükleniyor (en çok \(Int(limit)) sn)")
-            let began = now()
-            do {
-                let file = try await client.uploadFile(pdf, mimeType: "application/pdf", displayName: "sayfalar.pdf", key: key, timeout: limit)
-                guard await client.waitUntilActive(file, key: key) else {
-                    throw GeminiError("Yüklenen dosya hazır olmadı (\(file.state)).", .error)
+            // Yükleme kendi görevinde yapılır: aynı anahtarı kullanan öteki istek (denetçi / öndeki model) aynı yüklemeyi bekler, çağıran beklemeyi
+            // bıraksa da yükleme sürer ve sonraki gönderimde hazır olur
+            let slot = "\(capture.id.uuidString)|\(key)"
+            let running: Task<String?, Never>
+            if let existing = uploading[slot] {
+                running = existing
+            } else {
+                running = Task { [weak self] () -> String? in
+                    guard let self = self else { return nil }
+                    return await self.upload(pdf, key: key, client: client)
                 }
-                tlog("[gemini] dosya yüklendi (\(Int(now().timeIntervalSince(began))) sn): \(file.name)")
-                cache.uris[key] = file.uri
-                uri = file.uri
-            } catch {
+                uploading[slot] = running
+            }
+            uri = await running.value
+            uploading[slot] = nil
+            if let ready = uri {
+                cache.uris[key] = ready
+            } else {
                 cache.failed.insert(key)
-                tlog("[gemini] dosya yüklenemedi (\((error as? GeminiError)?.message ?? error.localizedDescription)); PDF isteğin içinde gönderilecek")
                 return nil
             }
         }
         guard let ready = uri else { return nil }
         return try? GeminiAnswerService.captureBody(capture, expectedNumber: expectedNumber, page: true, pdfURI: ready)
+    }
+
+    /// PDF'i yükler ve adresini verir; yüklenemezse nil (günlüğe yazılır)
+    private func upload(_ pdf: Data, key: String, client: GeminiClient) async -> String? {
+        if let uploader = uploader { return await uploader(pdf, key) }
+        let limit = GeminiAnswerService.uploadLimit(bytes: pdf.count)
+        tlog("[gemini] büyük PDF (\(String(format: "%.1f", Double(pdf.count) / 1_000_000)) MB) dosya olarak yükleniyor (en çok \(Int(limit)) sn)")
+        let began = now()
+        do {
+            let file = try await client.uploadFile(pdf, mimeType: "application/pdf", displayName: "sayfalar.pdf", key: key, timeout: limit)
+            guard await client.waitUntilActive(file, key: key) else {
+                throw GeminiError("Yüklenen dosya hazır olmadı (\(file.state)).", .error)
+            }
+            tlog("[gemini] dosya yüklendi (\(Int(now().timeIntervalSince(began))) sn): \(file.name)")
+            return file.uri
+        } catch {
+            tlog("[gemini] dosya yüklenemedi (\((error as? GeminiError)?.message ?? error.localizedDescription)); PDF isteğin içinde gönderilecek")
+            return nil
+        }
     }
 
     /// Tek gönderim. Yüksek düşünme düzeyi bu modelde reddedilirse (400) aynı istek ayarsız bir kez daha gönderilir ve profil bu çalıştırmada
@@ -676,18 +933,20 @@ final class GeminiAnswerService: Answering {
     /// modelleri dolaştığı hâlde cevap gelmiyor") bu gönderimin kalan denemeleri modelin kendi düşünme düzeyiyle ve olağan süreyle (`usualLimit`)
     /// yapılır: uzun bekleme zincirleme yinelenmez.
     private func runChain(body: Data, limit: TimeInterval, alternate: ((GeminiProfileInfo, GeminiClient) async -> Data?)? = nil,
-                          slotOrder: Bool = false, deep: Bool = false, usualLimit: TimeInterval? = nil,
+                          slotOrder: Bool = false, deep: Bool = false, usualLimit: TimeInterval? = nil, excluding: String? = nil,
                           parse: (String) -> [AnswerParser.Parsed]) async throws -> [GeminiReply] {
         let usable = GeminiProfiles.usable(profilesProvider())
         guard !usable.isEmpty else { throw GeminiError(Say.noKeyShort, .key) }
         let solve = solveRulesEnabled()
         if solve { tlog("[gemini] çözüm kuralları eklendi") }
         if deep { tlog("[gemini] yüksek düşünme düzeyi isteniyor; model başına bekleme \(Int(limit)) sn") }
-        var active = slotOrder ? fileOrder(usable) : order(usable)
+        // `excluding`: arka planda denetçi olarak çalışan profil zincirde ayrıca denenmez (aynı modele iki istek gitmesin)
+        var active = (slotOrder ? fileOrder(usable) : order(usable)).filter { $0.identity != excluding }
+        if active.isEmpty { active = slotOrder ? fileOrder(usable) : order(usable) }
         if slotOrder {
-            let moved = active.map { $0.identity } != usable.map { $0.identity }
-            tlog("[gemini] dosya yolu: modeller yuva sırasıyla denenecek (\(active.map { $0.name }.joined(separator: " → ")))"
-                 + (moved ? "; yakın zamanda cevap vermeyen ya da kotası dolan modeller sona alındı" : ""))
+            let moved = active.map { $0.identity } != usable.filter { $0.identity != excluding }.map { $0.identity }
+            tlog("[gemini] dosya yolu: modeller şu sırayla denenecek (\(active.map { $0.name }.joined(separator: " → ")))"
+                 + (moved ? "; en son cevap veren model başa, yakın zamanda cevap vermeyen ya da kotası dolan modeller sona alındı" : ""))
         }
         var lastError = GeminiError("Gemini cevap vermedi.", .error)
         var trail: [String] = []
@@ -754,6 +1013,7 @@ final class GeminiAnswerService: Answering {
                     if store != nil { tlog("[kaynak] \(GeminiSupport.sourceUseText(GeminiSupport.sourceUse(from: object)))") }
                     restingUntil[profile.identity] = nil
                     slowUntil[profile.identity] = nil
+                    if slotOrder { noteAnswered(profile) }
                     // Günlükte yalnız model adı görünürse aynı modeli kullanan iki profil (ücretsiz / ücretli anahtar) ayırt edilemiyor: profil de yazılır
                     tlog("[gemini] cevap \(profile.slot). sıradaki profilden geldi: \(profile.name) (\(profile.model), \(profile.free ? "ücretsiz" : "ücretli") anahtar), \(Int(now().timeIntervalSince(began))) sn sürdü")
                     let note = trail.isEmpty ? "" : "Cevap \(profile.name) modelinden geldi: " + trail.joined(separator: " ")
@@ -772,6 +1032,7 @@ final class GeminiAnswerService: Answering {
                     tlog("[gemini] \(profile.name) (\(profile.model)) \(Int(now().timeIntervalSince(began))) sn sonra cevapsız: "
                          + (error.timedOut ? "süre doldu" : (error.status > 0 ? "HTTP \(error.status)" : "hata")) + " (\(String(error.message.prefix(140))))")
                     if error.timedOut || error.status == 429 { slowUntil[profile.identity] = now().addingTimeInterval(GeminiAnswerService.slowPenalty) }
+                    if error.status == 429 { auditOffUntil = now().addingTimeInterval(GeminiAnswerService.slowPenalty) }
                     if error.status == 429, !profile.free, (quotaToldUntil[profile.identity] ?? .distantPast) <= now() {
                         quotaToldUntil[profile.identity] = now().addingTimeInterval(GeminiAnswerService.quotaTellEvery)
                         onQuotaHit(profile, error)

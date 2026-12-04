@@ -316,6 +316,23 @@ final class PageNumbersTests: XCTestCase {
     /// Yalnız art arda gelen en uzun numara dizisi söylenir; tek tük okunan sayılar (başka sayfanın numarası, yanlış okuma) söylenmez
     func testOnlyTheMainRunOfSeenNumbersIsSpoken() {
         XCTAssertEqual(SeriesRhythm.mainRun([12, 13, 14, 15]), [12, 13, 14, 15])
+        // Gerçek günlük 2026-12-04: 1–6 ve 8–12 görülmüşken yalnız "1 ile 6 arası" söylendi; artık bütün sağlam diziler söylenir
+        XCTAssertEqual(SeriesRhythm.solidRuns([1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12]), [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12])
+        XCTAssertEqual(SeriesRhythm.nextPageText(page: 1, good: true, seen: SeriesRhythm.solidRuns([1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12])),
+                       "Birinci sayfa tamam. Görülen sorular: 1 ile 6 arası ve 8 ile 12 arası. Sonraki sayfaya geçin.")
+        XCTAssertEqual(SeriesRhythm.solidRuns([8, 10, 13, 14, 15, 16]), [13, 14, 15, 16], "Tek tük okunan numaralar yine söylenmez")
+        XCTAssertEqual(SeriesRhythm.solidRuns([1, 3, 5, 27, 28]), [])
+        // Erken bitirme: beklenen soruların hepsi şıklarıyla görüldüyse (kullanıcı kararı 2026-12-04)
+        var coverage = QuestionCoverage()
+        coverage.expectedTop = "E"
+        coverage.checked = [1: "ABCDE", 2: "ABCDE", 3: "ABC"]
+        XCTAssertEqual(SeriesRhythm.unseen(targets: [1, 2], coverage: coverage), [])
+        XCTAssertEqual(SeriesRhythm.unseen(targets: [1, 2, 3, 4], coverage: coverage), [3, 4], "Şıkları eksik ya da hiç görülmeyen soru kalır")
+        coverage.expectedTop = nil
+        XCTAssertEqual(SeriesRhythm.unseen(targets: [1, 2], coverage: coverage), [1, 2], "Beklenen son şık belli değilken erken bitirilmez")
+        coverage.expectedTop = "D"
+        coverage.checked = [1: "ABCD", 2: "ABCDE"]
+        XCTAssertEqual(SeriesRhythm.unseen(targets: [1, 2], coverage: coverage), [], "Dört şıklı sınavda D'ye kadar görülmesi yeter")
         XCTAssertEqual(SeriesRhythm.mainRun([8, 10, 13, 14, 15, 16]), [13, 14, 15, 16], "Önceki sayfalardan tek tük okunan 8 ve 10 söylenmez")
         XCTAssertEqual(SeriesRhythm.mainRun([1, 5, 6, 7, 8, 9, 10, 11]), [5, 6, 7, 8, 9, 10, 11])
         XCTAssertEqual(SeriesRhythm.mainRun([8, 27, 28]), [], "Üçten kısa dizi güvenilir değildir: numara söylenmez")

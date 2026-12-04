@@ -495,6 +495,27 @@ final class SessionViewModel: ObservableObject {
     /// Art arda geri çevrilen (gönderilmeyecek kadar kötü) tarama sayısı (bkz. `Timing.maxRejectedScans`)
     var rejectedScansInARow = 0
     var answerWaitElapsed: TimeInterval = 0
+    /// Süren cevap beklemesinin toplam sınırı (sn): sesli soruda `Timing.answerCap`; çekimde buna ek süre girer (bkz. `sendShot`)
+    var answerWaitCap: TimeInterval = Timing.answerCap
+
+    /// Denetçi (bkz. `GeminiAnswerService.auditEnabled`): cevabı okunan son taramanın kimliği, gönderildiği andaki bölüm ve kayıt klasörü. Denetçinin
+    /// geç gelen cevabı yalnız bu taramaya aitse ve bölüm / kayıt değişmediyse kullanılır (cevaplar karışmasın)
+    struct AuditContext {
+        var shot: UUID
+        var section: Int
+        var folder: URL?
+    }
+    /// Denetçinin gelen ve henüz karşılaştırılmamış cevabı: sayfanın cevaplarının okunması bitince karşılaştırılır (bkz. `readAuditCorrections`)
+    struct PendingAudit {
+        var replies: [GeminiReply]
+        var model: String
+        var section: Int
+        var folder: URL?
+    }
+    var auditContext: AuditContext?
+    var pendingAudit: PendingAudit?
+    /// Denetçinin düzelttiği cevaplar okunuyor: sıradaki soru numarası ilerlemez (düzeltilen eski bir sorudur)
+    var auditReading = false
 
     init(settings: AppSettings, deps: SessionDependencies, camera: CameraSettings = CameraSettings()) {
         self.settings = settings
@@ -1956,7 +1977,7 @@ final class SessionViewModel: ObservableObject {
             // Numara önceliği: kullanıcının okuduğu (dikte metninden) > Gemini'nin metinden/sesten okuduğu > sıradaki
             let number = spokenNumber ?? reply.number ?? nextNumber
             let source: QuestionEntry.NumberSource = spokenNumber != nil ? .spoken : (reply.number != nil ? .heard : .sequence)
-            nextNumber = number + 1
+            if !auditReading { nextNumber = number + 1 }   // denetçinin düzelttiği cevap eski bir sorudur: sıradaki numara değişmez
             // Cevap cümlesi (kulaklıktan okunan ve dosyaya yazılan) her zaman kaydedilen numarayı taşır
             let spoken = reply.number == number ? reply.spoken : AnswerParser.spokenLine(number: number, option: reply.option, text: reply.text, fallback: reply.spoken)
             var record = AnswerRecord(number: number, option: reply.option, text: reply.text, spoken: spoken, trace: reply.trace)
@@ -2020,13 +2041,14 @@ final class SessionViewModel: ObservableObject {
             await settleAnnouncements()   // cevap duyulduktan sonra bekleyen uyarılar (şarj, ücretli model…) söylenir
             guard !Task.isCancelled, phase == .speaking else { return }
             // Toplu çekimde bir sayfanın kalan cevapları: "sonraki soruyu okuyun" denmeden sırayla okunur
-            if pageBeingRead != nil, !queuedReplies.isEmpty {
+            if pageBeingRead != nil || auditReading, !queuedReplies.isEmpty {
                 await deps.sleep(Timing.answerGap)   // cevaplar arasında 2 sn sessizlik
                 guard !Task.isCancelled, phase == .speaking else { return }
                 await readNextQueuedReply()
                 return
             }
             // Toplu çekimde cevaplar bitti: atlanan sorular varsa söylenir (sayfa sıfırlanmadan önce hesaplanır); söylenirken kesilirse sayfa zaten tamamlanmıştır
+            auditReading = false   // denetçinin düzeltmeleri okunuyorduysa bitti
             let missingNote = pageMissingNote()
             completeReadPage()
             if !missingNote.isEmpty {
@@ -2096,6 +2118,81 @@ final class SessionViewModel: ObservableObject {
             warn("yazi", Say.transcriptFailed)
         }
         deps.library.saveTrace(record.trace, number: record.number, other: 0, in: folder)
+    }
+
+    // MARK: Denetçi: en iyi modelin geç gelen cevabı (kullanıcı kararı 2026-12-04)
+
+    /// Denetçinin cevabı geldi (öndeki modelin cevabı okunurken ya da okunduktan sonra). Hemen işlenmez: sayfanın cevaplarının okunması bitince,
+    /// kamera sorusundan önce karşılaştırılır (bkz. `readAuditCorrections`). Tarama artık beklenmiyorsa (yeni tarama gönderildi) kullanılmaz.
+    func noteAudit(shot: UUID, replies: [GeminiReply], model: String) {
+        guard let context = auditContext, context.shot == shot else {
+            tlog("[denetçi] \(model) cevabı geldi ama taraması artık beklenmiyor: kullanılmadı")
+            return
+        }
+        auditContext = nil
+        pendingAudit = PendingAudit(replies: replies, model: model, section: context.section, folder: context.folder)
+        tlog("[denetçi] \(model) \(replies.count) cevap verdi; cevapların okunması bitince karşılaştırılacak")
+    }
+
+    /// Denetçinin cevabını kayıtlı cevaplarla karşılaştırır. Aynı soru (numara aynı; soru izi varsa iz de aynı) için şık farklıysa cevap düzeltilecekler
+    /// arasına girer. Dönüş: düzeltilecek cevaplar (denetçinin verdiği sırayla), aynı çıkan cevap sayısı ve "önceki → yeni" cümleleri.
+    func auditDifferences(_ replies: [GeminiReply]) -> (changed: [GeminiReply], same: Int, notes: [String]) {
+        var changed: [GeminiReply] = []
+        var notes: [String] = []
+        var same = 0
+        for reply in replies {
+            guard let number = reply.number, let main = answers.first(where: { $0.number == number }) else { continue }
+            if !reply.trace.isEmpty, !main.trace.isEmpty, QuestionTrace.compare(reply.trace, main.trace) != .some(.same) {
+                tlog("[denetçi] soru \(number): soru izi tutmuyor (başka bir soru olabilir); cevaba dokunulmadı")
+                continue
+            }
+            let old = main.option.isEmpty ? main.answerKey : main.option
+            let new = reply.option.isEmpty ? TranscriptLine.bare(reply.spoken, number: number, other: 0) : reply.option
+            if old.trimmed.lowercased() == new.trimmed.lowercased() {
+                same += 1
+            } else if !changed.contains(where: { $0.number == number }) {
+                changed.append(reply)
+                notes.append(Say.auditChange(number: number, old: old, new: new))
+                tlog("[denetçi] soru \(number): önceki cevap \(old) → yeni cevap \(new)")
+            }
+        }
+        return (changed: changed, same: same, notes: notes)
+    }
+
+    /// Bekleyen denetçi cevabı varsa karşılaştırır. Hepsi aynıysa bir cümleyle söylenir ve false döner. Fark varsa söylenir ve düzeltilen cevaplar,
+    /// sayfanın cevapları gibi sırayla okunur (kayıt, cevaplar dosyası ve ses dosyası yenilenir; bkz. `answer`); true: okuma kendi akışıyla sürer.
+    /// Bölüm ya da kayıt klasörü değiştiyse cevap kullanılmaz (numaralar başka bölümün sorularıyla karışmasın).
+    func readAuditCorrections() async -> Bool {
+        guard let audit = pendingAudit else { return false }
+        pendingAudit = nil
+        guard audit.section == sectionIndex, audit.folder == sessionFolder else {
+            tlog("[denetçi] \(audit.model) cevabı kullanılmadı: bölüm ya da kayıt değişti")
+            return false
+        }
+        let result = auditDifferences(audit.replies)
+        guard let first = result.changed.first else {
+            tlog("[denetçi] \(audit.model): \(result.same) cevap aynı, fark yok")
+            if result.same > 0 { announce(Say.auditConfirmed(model: audit.model, count: result.same)) }
+            return false
+        }
+        tlog("[denetçi] \(audit.model): \(result.same) cevap aynı, \(result.changed.count) cevap farklı; düzeltilen cevaplar okunuyor")
+        guard !Task.isCancelled, await speakNotice(Say.auditDiffers(model: audit.model, notes: result.notes)) else {
+            pendingAudit = audit   // kesildi: onarımdan sonra yeniden denenir
+            offerCamera = true
+            return true
+        }
+        guard !Task.isCancelled else {
+            pendingAudit = audit
+            offerCamera = true
+            return true
+        }
+        auditReading = true
+        queuedReplies = Array(result.changed.dropFirst())
+        watchedTicks = 0
+        phase = .answering
+        beginEntry(text: Say.cameraEntryText, withAudio: false, number: first.number)
+        await answer(question: Say.cameraEntryText, audio: nil, spokenNumber: nil, fetch: { first })
+        return true
     }
 
     /// Aynı numaralı FARKLI sorunun cevabı: bölümün kendi cevabına dokunulmaz, "Başka Bölüm N" olarak ayrıca saklanır (bkz. `OtherSections`)

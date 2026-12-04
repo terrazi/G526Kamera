@@ -108,10 +108,14 @@ final class FakeGeminiProtocol: URLProtocol {
         var headers: [String: String] = [:]
         /// İsteğe hiç cevap verilmez (model düşünürken süre dolsun): istemcinin kendi süre sınırı işler
         var stall = false
+        /// Cevap bu kadar saniye sonra verilir (aynı anda giden iki istekten hangisinin önce döneceğini belirlemek için)
+        var delay: TimeInterval = 0
     }
 
     static let lock = NSLock()
     static var replies: [Reply] = []
+    /// Verilirse cevap sıradan değil adrese göre seçilir (aynı anda giden isteklerde sıra belirsizdir); nil dönerse sıradaki cevap kullanılır
+    static var route: ((URL) -> Reply?)?
     static var urls: [URL] = []
     static var headers: [[String: String]] = []
     static var bodies: [Data] = []
@@ -120,6 +124,7 @@ final class FakeGeminiProtocol: URLProtocol {
     static func reset() {
         lock.lock()
         replies = []
+        route = nil
         urls = []
         headers = []
         bodies = []
@@ -152,10 +157,22 @@ final class FakeGeminiProtocol: URLProtocol {
         FakeGeminiProtocol.headers.append(request.allHTTPHeaderFields ?? [:])
         FakeGeminiProtocol.bodies.append(body)
         FakeGeminiProtocol.methods.append(request.httpMethod ?? "")
-        let reply = FakeGeminiProtocol.replies.isEmpty ? Reply(status: 500, body: Data(), error: nil)
-                                                       : FakeGeminiProtocol.replies.removeFirst()
+        let reply: Reply
+        if let routed = FakeGeminiProtocol.route?(url) {
+            reply = routed
+        } else {
+            reply = FakeGeminiProtocol.replies.isEmpty ? Reply(status: 500, body: Data(), error: nil) : FakeGeminiProtocol.replies.removeFirst()
+        }
         FakeGeminiProtocol.lock.unlock()
         if reply.stall { return }
+        if reply.delay > 0 {
+            DispatchQueue.global().asyncAfter(deadline: .now() + reply.delay) { [weak self] in self?.respond(reply, url: url) }
+        } else {
+            respond(reply, url: url)
+        }
+    }
+
+    private func respond(_ reply: Reply, url: URL) {
         if let error = reply.error {
             client?.urlProtocol(self, didFailWithError: error)
             return

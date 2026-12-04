@@ -319,6 +319,125 @@ final class DetailedSolvingTests: XCTestCase {
         XCTAssertTrue(Say.quotaHit(model: "X", kind: .unknown).contains("Ne zaman açılacağı belli değil"))
     }
 
+    // MARK: Model düzeni: hızlı model önde, en iyi model arkada denetçi (kullanıcı kararı 2026-12-04)
+
+    private final class Counter {
+        var uploads = 0
+        var audits: [(replies: [GeminiReply], slot: Int)] = []
+    }
+
+    /// Dosya yoluyla giden (büyük PDF'li) tarama ve üç profilli servis; yükleme sahtedir. `last`: en son cevap veren profilin sırası (0: yok)
+    private func fileService(last: Int, audit: Bool, counter: Counter) -> (service: GeminiAnswerService, page: CapturedQuestion) {
+        let profiles = testProfiles(count: 3)
+        let service = GeminiAnswerService(profiles: profiles, makeClient: fakeProfileClient)
+        service.largeFiles = { true }
+        service.auditEnabled = { audit }
+        service.uploader = { _, _ in
+            counter.uploads += 1
+            return "files/sinama"
+        }
+        if last > 0 { service.loadLastAnswered = { GeminiAnswerService.orderTag(profiles()[last - 1]) } }
+        service.onPageAudit = { _, replies, profile in counter.audits.append((replies: replies, slot: profile.slot)) }
+        var page = FakeCamera.page(1, photos: 30)
+        page.pdf = Data(count: GeminiAnswerService.fileUploadThreshold + 1000)
+        return (service, page)
+    }
+
+    /// Cevaplar adrese (modele) göre verilir: aynı anda giden iki istekte sıra belirsizdir
+    private func route(_ table: [String: FakeGeminiProtocol.Reply]) {
+        FakeGeminiProtocol.lock.lock()
+        FakeGeminiProtocol.route = { url in
+            for (model, reply) in table where url.absoluteString.contains(model + ":") { return reply }
+            return nil
+        }
+        FakeGeminiProtocol.lock.unlock()
+    }
+
+    private func delayed(_ reply: FakeGeminiProtocol.Reply, _ seconds: TimeInterval) -> FakeGeminiProtocol.Reply {
+        var copy = reply
+        copy.delay = seconds
+        return copy
+    }
+
+    func testTheModelThatAnsweredLastIsTriedFirst() {
+        let counter = Counter()
+        let made = fileService(last: 3, audit: false, counter: counter)
+        XCTAssertEqual(made.service.fileOrder(testProfiles(count: 3)()).map { $0.slot }, [3, 1, 2], "En son cevap veren model başa alınır, kalanlar kendi sırasında")
+        let fresh = fileService(last: 0, audit: false, counter: counter)
+        XCTAssertEqual(fresh.service.fileOrder(testProfiles(count: 3)()).map { $0.slot }, [1, 2, 3], "Hiç cevap alınmadıysa kullanıcının sırası")
+    }
+
+    func testTheScanGoesOnlyToTheLastAnsweringModelWhenTheAuditorIsOff() async throws {
+        let counter = Counter()
+        let made = fileService(last: 3, audit: false, counter: counter)
+        route(["gemini-3.7-flash": ok("Soru 1, Adana, Bir")])
+        let replies = try await made.service.answerPage(capture: made.page, expectedNumber: 1)
+        XCTAssertEqual(replies.first?.option, "Adana")
+        XCTAssertEqual(sentURLs().count, 1, "Tek istek: öteki modeller beklenmez")
+        XCTAssertTrue(sentURLs()[0].contains("gemini-3.7-flash"))
+        XCTAssertEqual(counter.uploads, 1)
+        XCTAssertTrue(counter.audits.isEmpty)
+    }
+
+    func testTheFastModelIsReadAtOnceAndTheBestModelReportsLater() async throws {
+        let counter = Counter()
+        let made = fileService(last: 3, audit: true, counter: counter)
+        route(["gemini-3.7-flash": ok("Soru 1, Adana, Bir"), "gemini-4-argon": delayed(ok("Soru 1, Bursa, Bir"), 0.4)])
+        let replies = try await made.service.answerPage(capture: made.page, expectedNumber: 1)
+        XCTAssertEqual(replies.first?.option, "Adana", "Hızlı modelin cevabı beklemeden döner")
+        XCTAssertTrue(counter.audits.isEmpty, "Denetçi henüz cevap vermedi")
+        let reported = await waitUntil(20) { !counter.audits.isEmpty }
+        XCTAssertTrue(reported, "Denetçinin cevabı sonradan bildirilir")
+        XCTAssertEqual(counter.audits.first?.replies.first?.option, "Bursa")
+        XCTAssertEqual(counter.audits.first?.slot, 1, "Denetçi listenin en üstündeki modeldir")
+        XCTAssertEqual(counter.uploads, 1, "PDF iki model için bir kez yüklenir")
+        XCTAssertEqual(sentURLs().count, 2)
+        XCTAssertFalse(sentURLs().contains { $0.contains("gemini-3.8-flash") }, "Aradaki model denenmez")
+        XCTAssertEqual(made.service.fileOrder(testProfiles(count: 3)()).first?.slot, 1, "Denetçi makul sürede cevap verdi: sıradaki taramada öne o geçer")
+    }
+
+    func testWhenTheBestModelAnswersFirstItsAnswerIsUsedAndItBecomesTheFrontModel() async throws {
+        let counter = Counter()
+        let made = fileService(last: 3, audit: true, counter: counter)
+        route(["gemini-3.7-flash": delayed(ok("Soru 1, Adana, Bir"), 1.5), "gemini-4-argon": ok("Soru 1, Bursa, Bir")])
+        let replies = try await made.service.answerPage(capture: made.page, expectedNumber: 1)
+        XCTAssertEqual(replies.first?.option, "Bursa", "En iyi model önce cevap verdiyse onun cevabı okunur")
+        XCTAssertTrue(counter.audits.isEmpty, "Ayrıca düzeltme bildirilmez")
+        XCTAssertEqual(made.service.fileOrder(testProfiles(count: 3)()).first?.slot, 1, "Sıradaki taramada öne en iyi model geçer")
+        // Öne en iyi model geçince denetçiye gerek kalmaz: tek istek
+        FakeGeminiProtocol.reset()
+        route(["gemini-4-argon": ok("Soru 2, Ceyhan, İki")])
+        var next = FakeCamera.page(2, photos: 30)
+        next.pdf = Data(count: GeminiAnswerService.fileUploadThreshold + 2000)
+        let second = try await made.service.answerPage(capture: next, expectedNumber: 2)
+        XCTAssertEqual(second.first?.option, "Ceyhan")
+        XCTAssertEqual(sentURLs().count, 1)
+    }
+
+    func testWhenTheFrontModelsFailTheAuditorsAnswerIsUsed() async throws {
+        let counter = Counter()
+        let made = fileService(last: 3, audit: true, counter: counter)
+        route(["gemini-3.7-flash": refusal(500, "Internal error"), "gemini-3.8-flash": refusal(500, "Internal error"),
+               "gemini-4-argon": delayed(ok("Soru 1, Bursa, Bir"), 0.5)])
+        let service = GeminiAnswerService(profiles: testProfiles(count: 3), maxRounds: 1, makeClient: fakeProfileClient)
+        service.largeFiles = { true }
+        service.auditEnabled = { true }
+        service.uploader = { _, _ in "files/sinama" }
+        service.loadLastAnswered = { GeminiAnswerService.orderTag(testProfiles(count: 3)()[2]) }
+        let replies = try await service.answerPage(capture: made.page, expectedNumber: 1)
+        XCTAssertEqual(replies.first?.option, "Bursa", "Öndeki modeller cevap vermeyince denetçi beklenir ve cevabı kullanılır")
+    }
+
+    func testTheWaitingBudgetCoversTheUploadAndEveryModel() {
+        let counter = Counter()
+        let made = fileService(last: 0, audit: true, counter: counter)
+        let bytes = made.page.pdf?.count ?? 0
+        let expected = GeminiAnswerService.uploadLimit(bytes: bytes) + GeminiAnswerService.fileModeLimit * 3 + GeminiAnswerService.auditLimit + 60
+        XCTAssertEqual(made.service.pageBudget(capture: made.page), expected, accuracy: 0.001)
+        XCTAssertGreaterThan(made.service.pageBudget(capture: made.page), 600, "Eski sabit 600 sn'lik sınır bütün modellere yetmiyordu")
+        XCTAssertEqual(FakeAnswering().pageBudget(capture: made.page), 0, "Bilinmiyorsa 0: çağıran kendi sabit sınırını kullanır")
+    }
+
     func testGooglesOwnErrorTextIsKeptForTheLog() {
         let violation: [String: Any] = ["quotaId": "GenerateContentInputTokensPerModelPerMinute", "quotaMetric": "input_token_count"]
         let detail: [String: Any] = ["reason": "RATE_LIMIT_EXCEEDED", "violations": [violation]]

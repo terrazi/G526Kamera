@@ -100,6 +100,8 @@ struct TextScore: Equatable {
     var pieces: [QuestionPiece] = []
     /// Soru parçaları çıkarıldı mı (güçlü okuma): çıkarıldıysa "karede görülen sorular" sıkı kuralla sayılır (bkz. `shownNumbers`)
     var piecesRead = false
+    /// Başında rakam olup soru numarası sayılmayan satır başları (yalnız günlük için; bkz. `QuestionSpotter.numberDoubts`)
+    var numberDoubts: [String] = []
     /// Satırların ortanca eğimi (derece; artı = sağa doğru yükseliyor). Ölçülemediyse nil (bkz. `TextTilt`)
     var tilt: Double?
 
@@ -131,7 +133,8 @@ struct TextScore: Equatable {
         let numbers = questionNumbers.sorted().map { String($0) }.joined(separator: ",")
         let parts = pieces.filter { $0.isStrict || $0.number == nil }.map { $0.summary }.joined(separator: " ")
         let base = "\(chars) harf %\(Int((confidence * 100).rounded()))" + (letters.isEmpty ? "" : ", şıklar \(letters)") + (numbers.isEmpty ? "" : ", soru \(numbers)")
-        return parts.isEmpty ? base : base + ", parça \(parts)"
+        let doubts = numberDoubts.isEmpty ? "" : ", numara sayılmayan satır başı: " + numberDoubts.map { "«\($0)»" }.joined(separator: " ")
+        return (parts.isEmpty ? base : base + ", parça \(parts)") + doubts
     }
 
     private static let optionPattern = try? NSRegularExpression(pattern: "(?<![A-Za-z0-9])([A-E])\\s?\\)", options: [])
@@ -230,6 +233,7 @@ enum SeriesTextReader {
         if accurate {
             score.pieces = QuestionSpotter.pieces(boxed)
             score.piecesRead = true
+            score.numberDoubts = QuestionSpotter.numberDoubts(QuestionSpotter.joinNumberRows(boxed))
         }
         return score
     }
@@ -955,6 +959,14 @@ final class SeriesCollector {
             if let issue = v.issue { result.issues[issue, default: 0] += 1 }
         }
         return result
+    }
+
+    /// Şimdiye kadar okunan geçerli karelerden soru bütünlüğü (taramayı erken bitirme kararı için; bkz. `SeriesRhythm.unseen`)
+    func coverageNow() -> QuestionCoverage {
+        lock.lock()
+        let pieces = questionPieces
+        lock.unlock()
+        return QuestionCoverage.make(pieces)
     }
 
     /// Son kareden beri geçen süre (sn); hiç kare gelmediyse çekim başından beri

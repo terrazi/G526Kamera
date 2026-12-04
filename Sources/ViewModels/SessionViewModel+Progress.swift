@@ -17,6 +17,7 @@ extension SessionViewModel {
         answerWait?.cancel()
         answerWait = nil
         answerWaitElapsed = 0
+        answerWaitCap = Timing.answerCap
         idleCuesInRow = 0   // yeni bir soru gitti: sonraki dinlemede "Dinliyorum" yeniden söylenebilir
         guard settings.spokenProgress else { return }
         scheduleAnswerTick()
@@ -41,7 +42,7 @@ extension SessionViewModel {
     /// Cevap sınırda gelmediyse bekleme bırakılır, kullanıcıya söylenir, soru "gitmedi" olur ve dinlemeye dönülür.
     /// Aşama hemen değişir: iptal edilen istek hata dönerse "ağ koptu" onarımını tetiklemesin.
     private func giveUpWaiting() {
-        tlog("[soru] Gemini \(Int(Timing.answerCap)) sn içinde cevap vermedi; bekleme bırakılıyor")
+        tlog("[soru] Gemini \(Int(answerWaitCap)) sn içinde cevap vermedi; bekleme bırakılıyor")
         work?.cancel()
         finishEntry(.failed("Gemini cevap vermedi; soruyu yeniden okuyun."))
         var notice = Say.geminiSlow
