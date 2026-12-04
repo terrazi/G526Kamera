@@ -370,11 +370,11 @@ final class DetailedSolvingTests: XCTestCase {
     func testTheScanGoesOnlyToTheLastAnsweringModelWhenTheAuditorIsOff() async throws {
         let counter = Counter()
         let made = fileService(last: 3, audit: false, counter: counter)
-        route(["gemini-3.7-flash": ok("Soru 1, Adana, Bir")])
+        route(["gemini-3.8-flash": ok("Soru 1, Adana, Bir")])
         let replies = try await made.service.answerPage(capture: made.page, expectedNumber: 1)
         XCTAssertEqual(replies.first?.option, "Adana")
         XCTAssertEqual(sentURLs().count, 1, "Tek istek: öteki modeller beklenmez")
-        XCTAssertTrue(sentURLs()[0].contains("gemini-3.7-flash"))
+        XCTAssertTrue(sentURLs()[0].contains("gemini-3.8-flash"))
         XCTAssertEqual(counter.uploads, 1)
         XCTAssertTrue(counter.audits.isEmpty)
     }
@@ -382,7 +382,7 @@ final class DetailedSolvingTests: XCTestCase {
     func testTheFastModelIsReadAtOnceAndTheBestModelReportsLater() async throws {
         let counter = Counter()
         let made = fileService(last: 3, audit: true, counter: counter)
-        route(["gemini-3.7-flash": ok("Soru 1, Adana, Bir"), "gemini-4-argon": delayed(ok("Soru 1, Bursa, Bir"), 0.4)])
+        route(["gemini-3.8-flash": ok("Soru 1, Adana, Bir"), "gemini-4-neon": delayed(ok("Soru 1, Bursa, Bir"), 0.4)])
         let replies = try await made.service.answerPage(capture: made.page, expectedNumber: 1)
         XCTAssertEqual(replies.first?.option, "Adana", "Hızlı modelin cevabı beklemeden döner")
         XCTAssertTrue(counter.audits.isEmpty, "Denetçi henüz cevap vermedi")
@@ -392,21 +392,21 @@ final class DetailedSolvingTests: XCTestCase {
         XCTAssertEqual(counter.audits.first?.slot, 1, "Denetçi listenin en üstündeki modeldir")
         XCTAssertEqual(counter.uploads, 1, "PDF iki model için bir kez yüklenir")
         XCTAssertEqual(sentURLs().count, 2)
-        XCTAssertFalse(sentURLs().contains { $0.contains("gemini-3.8-flash") }, "Aradaki model denenmez")
+        XCTAssertFalse(sentURLs().contains { $0.contains("gemini-4-hydrogen") }, "Aradaki model denenmez")
         XCTAssertEqual(made.service.fileOrder(testProfiles(count: 3)()).first?.slot, 1, "Denetçi makul sürede cevap verdi: sıradaki taramada öne o geçer")
     }
 
     func testWhenTheBestModelAnswersFirstItsAnswerIsUsedAndItBecomesTheFrontModel() async throws {
         let counter = Counter()
         let made = fileService(last: 3, audit: true, counter: counter)
-        route(["gemini-3.7-flash": delayed(ok("Soru 1, Adana, Bir"), 1.5), "gemini-4-argon": ok("Soru 1, Bursa, Bir")])
+        route(["gemini-3.8-flash": delayed(ok("Soru 1, Adana, Bir"), 1.5), "gemini-4-neon": ok("Soru 1, Bursa, Bir")])
         let replies = try await made.service.answerPage(capture: made.page, expectedNumber: 1)
         XCTAssertEqual(replies.first?.option, "Bursa", "En iyi model önce cevap verdiyse onun cevabı okunur")
         XCTAssertTrue(counter.audits.isEmpty, "Ayrıca düzeltme bildirilmez")
         XCTAssertEqual(made.service.fileOrder(testProfiles(count: 3)()).first?.slot, 1, "Sıradaki taramada öne en iyi model geçer")
         // Öne en iyi model geçince denetçiye gerek kalmaz: tek istek
         FakeGeminiProtocol.reset()
-        route(["gemini-4-argon": ok("Soru 2, Ceyhan, İki")])
+        route(["gemini-4-neon": ok("Soru 2, Ceyhan, İki")])
         var next = FakeCamera.page(2, photos: 30)
         next.pdf = Data(count: GeminiAnswerService.fileUploadThreshold + 2000)
         let second = try await made.service.answerPage(capture: next, expectedNumber: 2)
@@ -417,8 +417,8 @@ final class DetailedSolvingTests: XCTestCase {
     func testWhenTheFrontModelsFailTheAuditorsAnswerIsUsed() async throws {
         let counter = Counter()
         let made = fileService(last: 3, audit: true, counter: counter)
-        route(["gemini-3.7-flash": refusal(500, "Internal error"), "gemini-3.8-flash": refusal(500, "Internal error"),
-               "gemini-4-argon": delayed(ok("Soru 1, Bursa, Bir"), 0.5)])
+        route(["gemini-3.8-flash": refusal(500, "Internal error"), "gemini-4-hydrogen": refusal(500, "Internal error"),
+               "gemini-4-neon": delayed(ok("Soru 1, Bursa, Bir"), 0.5)])
         let service = GeminiAnswerService(profiles: testProfiles(count: 3), maxRounds: 1, makeClient: fakeProfileClient)
         service.largeFiles = { true }
         service.auditEnabled = { true }

@@ -102,6 +102,19 @@ final class AppSettings: ObservableObject {
         geminiKeys = lineup.keys
     }
 
+    /// Google'ın kaldırdığı modeller kayıtlı profillerde bir kez yenileriyle değiştirilir (kullanıcı kararı 2026-12-04; bkz. `GeminiProfiles.renewed`).
+    /// Değişiklik olduysa öne, cevap verdiği bilinen model (3.8 Flash) alınır: yeni modellerin bu yükte ne kadar sürede cevap verdiği bilinmiyor,
+    /// en üstteki yeni model önce denetçi olarak denenir (makul sürede cevap verirse kendiliğinden öne geçer). Sonrası kullanıcının: Ayarlar'dan değiştirebilir.
+    func applyModelRenewalOnce() {
+        guard !defaults.bool(forKey: "v4.modelsRenewed2026Dec") else { return }
+        defaults.set(true, forKey: "v4.modelsRenewed2026Dec")
+        guard let renewed = GeminiProfiles.renewed(geminiProfiles) else { return }
+        geminiProfiles = renewed
+        if let flash = renewed.first(where: { $0.model.trimmed.lowercased() == GeminiProfiles.keptFlash.model }) {
+            lastAnsweredModel = "\(flash.name)|\(flash.model)"
+        }
+    }
+
     /// Tekrar modunda iki cevap arasındaki boşluk (sn): Ayarlar'daki kaydırıcının aralığı
     static let replayGapRange: ClosedRange<Double> = 0...10
     static let defaultReplayGap: Double = 3

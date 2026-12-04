@@ -35,11 +35,41 @@ enum GeminiProfiles {
     }
 
     /// Varsayılan sıra (kullanıcı kararı 2026-11-19: ücretli modeller kullanılır, en iyisi en başta; 4. model ücretsiz, orta halli bir modeldir):
-    /// 1. Gemini 4 Argon, 2. Gemini 3.8 Flash, 3. Gemini 3.7 Flash (üçü de ücretli anahtar), 4. Gemini 3.5 Flash-Lite (ücretsiz anahtar).
-    /// Model adları Google'ın model sayfasındaki uç adlarıdır (2026-11-19'da bakıldı). Bir model anahtarda açık değilse zincir sıradakine geçer.
-    static let defaultNames = ["Ücretli Gemini 4 Argon", "Ücretli Gemini 3.8 Flash", "Ücretli Gemini 3.7 Flash", "Gemini 3.5 Flash-Lite"]
-    static let defaultModels = ["gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash-lite"]
+    /// 1. Gemini 4 Neon, 2. Gemini 4 Hydrogen, 3. Gemini 3.8 Flash (üçü de ücretli anahtar), 4. Gemini 3.5 Flash-Lite (ücretsiz anahtar).
+    /// Model adları Google'ın uç adlarıdır (2026-12-04'te bakıldı). Bir model anahtarda açık değilse zincir sıradakine geçer.
+    /// Önceki sıra (2026-11-19): Gemini 4 Argon, 3.8 Flash, 3.7 Flash. Google 3.7 Flash'ı 2026-10-08'de kaldırdı (istekleri 3.8 Flash'a yönleniyor:
+    /// 2. ve 3. sıra aynı modeldi), Argon'u 2026-12-01'de kaldırdı (2026-12-15'ten sonra istekleri en ağır ve en pahalı model Carbon'a yönlenecek)
+    static let defaultNames = ["Ücretli Gemini 4 Neon", "Ücretli Gemini 4 Hydrogen", "Ücretli Gemini 3.8 Flash", "Gemini 3.5 Flash-Lite"]
+    static let defaultModels = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
     static let defaultFree = [false, false, false, true]
+
+    /// Google'ın kaldırdığı modeller ve yerlerine yazılan (ad, model). Ad yalnız eski varsayılan adsa değişir: kullanıcının kendi yazdığı ad korunur
+    static let retiredArgon = (name: "Ücretli Gemini 4 Argon", model: "gemini-4-argon")
+    static let retiredFlash = (name: "Ücretli Gemini 3.7 Flash", model: "gemini-3.7-flash")
+    static let keptFlash = (name: "Ücretli Gemini 3.8 Flash", model: "gemini-3.8-flash")
+
+    /// Kayıtlı profillerdeki kaldırılmış modelleri yenileriyle değiştirir (kullanıcı kararı 2026-12-04); değişen yoksa nil. Sıra ve anahtarlar korunur:
+    /// Argon → Neon; 3.7 Flash → 3.8 Flash; listede ikisi de varsa (3.7'nin istekleri zaten 3.8'e gittiği için aynı model iki kez deneniyordu)
+    /// eski 3.8 Flash satırı Hydrogen olur. Kullanıcının kendi yazdığı başka modellere dokunulmaz.
+    static func renewed(_ list: [GeminiProfile]) -> [GeminiProfile]? {
+        func model(_ profile: GeminiProfile) -> String { return profile.model.trimmed.lowercased() }
+        let both = list.contains { model($0) == keptFlash.model } && list.contains { model($0) == retiredFlash.model }
+        func replaced(_ profile: GeminiProfile, oldName: String, slot: Int) -> GeminiProfile {
+            var changed = profile
+            changed.model = defaultModels[slot]
+            if profile.name.trimmed == oldName || profile.name.trimmed.isEmpty { changed.name = defaultNames[slot] }
+            return changed
+        }
+        let result = list.map { profile -> GeminiProfile in
+            switch model(profile) {
+            case retiredArgon.model: return replaced(profile, oldName: retiredArgon.name, slot: 0)
+            case keptFlash.model where both: return replaced(profile, oldName: keptFlash.name, slot: 1)
+            case retiredFlash.model: return replaced(profile, oldName: retiredFlash.name, slot: 2)
+            default: return profile
+            }
+        }
+        return result == list ? nil : result
+    }
 
     /// Kayıtlı profilleri yeni düzene çevirir (bir kez; bkz. `AppSettings.applyPaidLineupOnce`): ücretli anahtar ilk üç yuvaya, bir ücretsiz anahtar
     /// dördüncü yuvaya yazılır, modeller ve adlar varsayılana döner. Ücretli anahtar yoksa hiçbir şeye dokunulmaz (nil).
