@@ -736,6 +736,54 @@ def test_kamera_taramasi_kareleri_secer_pdf_yapar_ve_gonderir(fake, settings):
     assert os.path.getsize(os.path.join(state["session_dir"], state["last_pdf"])) > 1000
 
 
+def test_gonderilmeyecek_kadar_kotu_tarama_gonderilmez_yeniden_tarama_istenir(fake, settings):
+    """Kullanıcı kararı 4.12.2026: kamera sayfayı görmediyse tarama Gemini'ye gitmez; art arda iki kezden sonra yine de gönderilir."""
+    from sk import frames as F
+    from sk import flow as FL
+    from sk.decoder import DecodedFrame
+    sig = np.zeros((16, 24), np.float32)
+    good = [F.Shot(b"x", i * 0.5, 800.0, 1.0, True, sig) for i in range(20)]
+    empty = [F.Shot(b"x", i * 0.5, 4.0, 1.0, True, sig) for i in range(20)]
+    broken = [F.Shot(b"x", i * 0.5, 900.0, 2.0, False, sig) for i in range(20)]
+    assert F.unsendable(good) == (False, 0) and F.unsendable(empty) == (True, 20) and F.unsendable(broken) == (True, 20)
+    assert F.unsendable(empty[:17] + good[:3]) == (False, 17), "karelerin onda birinden fazlası iyiyse tarama gider"
+    assert F.unsendable(empty[:5]) == (False, 5), "az kareli taramada hüküm verilmez"
+
+    settings.update({"scan_seconds": 10, "scan_rate": 2})
+    flow, speaker = make_flow(settings)
+    now = [1000.0]
+    flow.clock = lambda: now[0]
+    flow.sleep = lambda s: time.sleep(0.001)
+    fake.answer("Soru 1, Adana, Bir")
+
+    def scan(blur):
+        ok, why = flow.start_scan()
+        assert ok, why
+        deadline = time.time() + 5
+        while flow.phase != "scanning" or flow._collector is None:
+            assert time.time() < deadline
+            time.sleep(0.005)
+        start = now[0]
+        for i in range(110):
+            rgb, gray = page(i // 20, blur=blur, shift=(i // 10) % 6)
+            now[0] = start + i * 0.1
+            flow.feed(DecodedFrame(rgb, gray, now[0], True))
+        flow.wait(30)
+        now[0] += 100
+        return flow.state()
+
+    for attempt in range(FL.MAX_REJECTED):       # odak dışı görüntü: iki kez geri çevrilir
+        state = scan(blur=12)
+        assert state["error"] == FL.REJECTED_TEXT and state["answers"] == [] and "GÖNDERİLMEDİ" in state["scan_report"]
+        assert speaker.said[-1] == FL.REJECTED_TEXT and fake.bodies() == [], "kötü tarama Gemini'ye gitmez"
+        assert len([n for n in os.listdir(state["session_dir"]) if n.startswith("gonderilmeyen_")]) >= 1
+    state = scan(blur=12)                        # üçüncü kez de kötü: kullanıcı kilitlenmesin diye gönderilir
+    assert state["error"] == "" and FL.FORCED_TEXT in speaker.said and len(fake.bodies()) == 1
+    fake.answer("Soru 2, Bursa, İki")
+    state = scan(blur=0)                         # iyi tarama olağan yoldan gider
+    assert state["error"] == "" and speaker.said.count("Tarama bitti. Gönderiliyor.") == 1 and len(fake.bodies()) == 2
+
+
 def test_kamera_goruntusu_yokken_tarama_baslamaz(settings):
     flow, _ = make_flow(settings, live=False)
     ok, why = flow.start_scan()

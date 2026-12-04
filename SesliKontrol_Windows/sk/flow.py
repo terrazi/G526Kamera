@@ -16,6 +16,9 @@ from .applog import log
 SCAN_GRACE = 6.0        # tarama süresi dolduktan sonra son kare için beklenen süre (kamera durduysa tarama yine biter)
 STALL_SECONDS = 8.0     # tarama sırasında bu kadar süre kare gelmezse kamera kopmuş sayılır
 CUES = (30, 10)         # kalan süre bu saniyelere inince söylenir
+MAX_REJECTED = 2        # art arda en çok bu kadar tarama "gönderilmeyecek kadar kötü" diye geri çevrilir; sonraki yine kötüyse de gönderilir
+REJECTED_TEXT = "Tarama gönderilmedi: karelerin neredeyse hiçbirinde net görüntü yok. Kamerayı sayfaya doğrultup yeniden tarayın."
+FORCED_TEXT = "Tarama yine kötü görünüyor; bu kez gönderiliyor."
 PDF_PARALLEL = 3        # PDF parçalarından aynı anda en çok bu kadarı sorulur (parçalı gönderimin bekleme süresini kısaltır)
 
 
@@ -42,6 +45,7 @@ class Flow:
         self.last_pdf = ""                  # son gönderilen PDF'in yolu
         self.scan_left = 0
         self.scan_report = ""
+        self._rejected = 0                  # art arda geri çevrilen tarama sayısı
         self.session_dir = ""
         self._collector = None
         self._last_frame = 0.0
@@ -204,6 +208,20 @@ class Flow:
         if not shots:
             raise G.GeminiError("Taramada hiç kare alınamadı. Kamera görüntüsünü denetleyin.", "error")
         self._set("preparing", "Kareler seçiliyor ve PDF hazırlanıyor…")
+        # Gönderilmeyecek kadar kötü tarama (kullanıcı kararı 4.12.2026): Gemini'ye gitmez, yeniden tarama istenir. PDF incelenebilsin diye klasöre
+        # "gonderilmeyen_…" adıyla yazılır. Kural yanılıyorsa kullanıcı kilitlenmesin: art arda MAX_REJECTED kezden sonra tarama yine de gönderilir.
+        bad, empty = F.unsendable(shots)
+        if bad and self._rejected < MAX_REJECTED:
+            self._rejected += 1
+            pdf, _, _ = F.build(shots, rate, False, "Tarama")
+            path = os.path.join(self._folder(), "gonderilmeyen_%s.pdf" % time.strftime("%H%M%S"))
+            with open(path, "wb") as f:
+                f.write(pdf)
+            self.scan_report = "%d kare ölçüldü (%d bozuk); seçilen %d karenin %d tanesinde net görüntü yok: tarama GÖNDERİLMEDİ (%s)" % (
+                collector.seen, collector.damaged, len(shots), empty, os.path.basename(path))
+            log("[akis] " + self.scan_report)
+            raise G.GeminiError(REJECTED_TEXT, "error")
+        self._rejected = 0
         pdf, labels, report = F.build(shots, rate, bool(self.s["thin_frames"]), "Tarama", sent=int(self.s["sent_per_second"]))
         self.scan_report = ("%d kare ölçüldü (%d bozuk); %d kare seçildi (%d bozuk, %d bulanık, %d tekrar çıkarıldı; saniyede %d kare ayarıyla "
                             "%d kare gönderilmiyor, kamera hızlı kaydığı için %d kare fazladan gidiyor); PDF %.1f MB") % (
@@ -214,7 +232,7 @@ class Flow:
         with open(path, "wb") as f:
             f.write(pdf)
         self.last_pdf, self.last_origin = path, "kamera"
-        self._say("Tarama bitti. Gönderiliyor.")
+        self._say(FORCED_TEXT if bad else "Tarama bitti. Gönderiliyor.")
         text = A.page_text(self.expected, len(labels), labels, self.s["extra_instruction"])
         self._ask(pdf, A.PAGE_SYSTEM, text, os.path.basename(path), "kamera")
 

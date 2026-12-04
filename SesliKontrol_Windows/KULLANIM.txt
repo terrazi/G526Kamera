@@ -1,4 +1,4 @@
-SESLI KONTROL - WINDOWS SURUMU 4.8
+SESLI KONTROL - WINDOWS SURUMU 4.9
 ==================================
 iPhone programinin son surumunun (885ddbc) Windows karsiligidir: ayni tarama duzeni, ayni Gemini talimati, ayni cevap
 bicimi (Soru N, sik sozcugu, cevap metni), ayni model sirasi ve "kaynaklara gore cevaplama".
@@ -41,6 +41,12 @@ DAHA DOGRU COZUM ICIN (4.1 ile geldi, Ayarlar > Gemini)
                            olunca her soru daha dikkatli cozulur. Parcalarin ucu birden sorulur, cevaplar belge sirasiyla
                            yazilir ve okunur. Bir parca cevaplanamazsa digerleri yine gelir; eksik sayfalar notlarda yazar.
   * Model basina bekleme : 240 saniyedir (yuksek dusunme duzeyi daha uzun surebilir).
+
+4.9 ILE GELENLER
+  * Kotu tarama gitmez   : kamera sayfayi gormediyse (karelerin en az onda dokuzu bozuk ya da icinde okunacak yazi olmayacak kadar
+                           bulanik / bos) tarama Gemini'ye gonderilmez; "Tarama gonderilmedi... yeniden tarayin" denir. PDF,
+                           incelenebilsin diye oturum klasorune "gonderilmeyen_..." adiyla yazilir. Kural yaniliyorsa takilip
+                           kalmayin diye art arda iki kez geri cevrildikten sonra ucuncu tarama yine de gonderilir.
 
 4.8 ILE GELENLER
   * Gemini'ye giden kare : cekim degismez (saniyede secilen kare ayari ayni kalir); Gemini'ye her saniyenin en iyi karesi gider.

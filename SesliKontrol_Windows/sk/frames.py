@@ -243,6 +243,22 @@ def thin(shots):
     return result, report
 
 
+# Gönderilmeyecek kadar kötü tarama (kullanıcı kararı 4.12.2026): kamera sayfayı görmemişse tarama Gemini'ye gitmez, yeniden tarama istenir.
+# Gerçek olay 3.12.2026 (iPhone): 246 karenin 234'ü okunamadı, hiç soru görülmedi; tarama yine de gitti ve üç model 9 dakika cevap vermedi.
+# Bu programda yazı okuma yoktur: ölçüt netliktir. Gerçek iyi taramalarda (5 tarama, 561 kare) karelerin yalnız %1'inin netliği 157'nin
+# altındadır; odak dışı / boş görüntüde netlik 5'in altına iner.
+EMPTY_SHARPNESS = 60.0      # bundan düşük netlikte karede okunacak yazı yoktur
+UNSENDABLE_SHARE = 0.90     # karelerin en az bu kadarı boş ya da bozuksa tarama gönderilmez
+UNSENDABLE_MIN = 10         # bundan az kareli taramada hüküm verilmez
+
+
+def unsendable(shots):
+    """Tarama gönderilmeyecek kadar kötü mü: karelerin neredeyse hepsi bozuk ya da içinde okunacak yazı olmayacak kadar bulanık / boş.
+    Dönüş: (kötü mü, boş ya da bozuk kare sayısı)."""
+    empty = sum(1 for s in shots if not s.valid or s.sharp < EMPTY_SHARPNESS)
+    return len(shots) >= UNSENDABLE_MIN and empty >= UNSENDABLE_SHARE * len(shots), empty
+
+
 def per_second(shots, sent=1):
     """Gemini'ye saniyede en çok `sent` kare gider (kullanıcı kararı 3.12.2026: çekim değişmez, her saniyenin en iyisi gönderilir). Aynı
     dilimin öteki karesi yalnız kamera hızlı kaydıysa (iki karenin ortak alanı MOVED_SHARE'den az; kullanıcı kararı 4.12.2026) ve sağlamsa
