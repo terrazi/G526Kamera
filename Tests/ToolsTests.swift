@@ -344,7 +344,8 @@ final class SettingsToolsTests: XCTestCase {
         XCTAssertEqual(model.keyResults[2]?.ok, true)
         model.chooseModel("x", slot: 9)
         XCTAssertEqual(settings.geminiProfiles.map { $0.model }, [GeminiProfiles.defaultModels[0], "gemini-9-test",
-                                                                   GeminiProfiles.defaultModels[2], GeminiProfiles.defaultModels[3]],
+                                                                   GeminiProfiles.defaultModels[2], GeminiProfiles.defaultModels[3],
+                                                                   GeminiProfiles.defaultModels[4], GeminiProfiles.defaultModels[5]],
                        "Geçersiz yuva yok sayılır")
     }
 
@@ -352,22 +353,22 @@ final class SettingsToolsTests: XCTestCase {
         Keychain.testStore = [:]
         defer { Keychain.testStore = nil }
         let settings = AppSettings(defaults: makeDefaults())
-        settings.geminiKeys = ["A", "B", "C", "D"]
+        settings.geminiKeys = ["A", "B", "C", "D", "E", "F"]
         let model = SettingsViewModel(settings: settings, shortcuts: FakeShortcuts())
         model.keyResults[3] = KeyTestResult(ok: true, text: "3. profilin sonucu")
         model.modelLists[3] = ["gemini-x"]
         model.moveProfile(slot: 3, by: -1)
-        XCTAssertEqual(settings.geminiKeys, ["A", "C", "B", "D"])
+        XCTAssertEqual(settings.geminiKeys, ["A", "C", "B", "D", "E", "F"])
         XCTAssertEqual(model.keyResults[2]?.text, "3. profilin sonucu", "Sonuç profille birlikte yukarı çıkar")
         XCTAssertNil(model.keyResults[3])
         XCTAssertEqual(model.modelLists[2], ["gemini-x"])
         XCTAssertNil(model.modelLists[3])
         model.testingKeySlot = 2
         model.moveProfile(slot: 2, by: -1)
-        XCTAssertEqual(settings.geminiKeys, ["A", "C", "B", "D"], "Deneme sürerken sıra değişmez")
+        XCTAssertEqual(settings.geminiKeys, ["A", "C", "B", "D", "E", "F"], "Deneme sürerken sıra değişmez")
         model.testingKeySlot = 0
         model.moveProfile(slot: 1, by: -1)
-        XCTAssertEqual(settings.geminiKeys, ["A", "C", "B", "D"], "En üstteki yukarı taşınmaz")
+        XCTAssertEqual(settings.geminiKeys, ["A", "C", "B", "D", "E", "F"], "En üstteki yukarı taşınmaz")
     }
 
     func testListingModelsWithoutAKeyAsksForTheKey() async {

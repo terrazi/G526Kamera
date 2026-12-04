@@ -37,6 +37,7 @@ final class AppEnvironment: ObservableObject {
         settings.moveInternetPresetOnce()
         settings.applyPaidLineupOnce()
         settings.applyModelRenewalOnce()
+        settings.applySixSlotsOnce()
         camera.applyAlwaysOnOnce()
         let folderStore = FolderStore()
         let recorder = PCMRecorder()

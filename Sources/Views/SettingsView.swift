@@ -111,8 +111,35 @@ struct SettingsView: View {
         return Binding(get: { settings.geminiKeys[i] }, set: { settings.geminiKeys[i] = $0 })
     }
 
+    private func sharedKey(free: Bool) -> Binding<String> {
+        return Binding(get: { settings.sharedKey(free: free) }, set: { settings.setSharedKey($0, free: free) })
+    }
+
+    /// Ortak anahtar alanı: yazılan / yapıştırılan anahtar o türdeki profillerin hepsine gider (kullanıcı isteği 2026-12-04)
+    private func sharedKeyRow(free: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(free ? "Ücretsiz anahtar (ücretsiz profillerin hepsine yazılır)" : "Ücretli anahtar (ücretli profillerin hepsine yazılır)")
+                .font(.footnote).foregroundColor(.secondary)
+            TextField(free ? "Ücretsiz API anahtarı" : "Ücretli API anahtarı", text: sharedKey(free: free))
+                .font(.system(.footnote, design: .monospaced))
+                .textInputAutocapitalization(.never)
+                .disableAutocorrection(true)
+            Button("Yapıştır") { model.pasteSharedKey(free: free) }
+                .buttonStyle(.borderless)
+            if let result = model.sharedKeyResults[free] {
+                Text(result.text).font(.caption).foregroundColor(result.ok ? .green : .red)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
     private var geminiProfilesSection: some View {
         AccordionSection(id: "profiller", title: "Gemini modelleri ve API anahtarları") {
+            Group {
+                sharedKeyRow(free: false)
+                sharedKeyRow(free: true)
+                HelpRow("İki anahtar yeter: ücretli anahtarı üstteki, ücretsiz anahtarı alttaki alana yapıştırın; program onları o türdeki profillerin hepsine kendisi yazar (ilk üç profil ücretli, son üç profil ücretsiz anahtarla çalışır). Bir profilde başka bir anahtar kullanmak isterseniz aşağıda o profilin kendi alanına yazın.")
+            }
             ForEach(0..<GeminiProfiles.slotCount, id: \.self) { i in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
@@ -176,7 +203,7 @@ struct SettingsView: View {
                 }
                 .padding(.vertical, 4)
             }
-            HelpRow("Soru önce 1. profilin anahtarı ve modeliyle sorulur. Kotası dolarsa, sunucu hata verirse, 25 sn cevap vermezse ya da anahtar/model sorunluysa aynı soru kendiliğinden 2., sonra 3., sonra 4. profile gider; hiçbiri cevap vermezse sıra baştan aynı sırayla yeniden denenir. Yalnız anahtarı ve modeli dolu profiller kullanılır; boş bırakılan atlanır. Her profilin yanındaki yukarı / aşağı oklarıyla sırayı değiştirin (profil anahtarı ve modeliyle birlikte taşınır); en üsttekine önce sorulur. Cevabı geç ya da yanlış gelen modeli aşağı alın. Anahtarı aistudio.google.com'dan alın; ücretli ya da ücretsiz olmak modelin değil anahtarın özelliğidir (faturalandırma bağlı projenin anahtarı ücretlidir), kutuyu buna göre işaretleyin. Anahtarlar yalnız bu telefonun Keychain'inde saklanır. Dikkat: ücretsiz katmanda Google gönderdiğiniz içeriği ürünlerini geliştirmek için kullanabilir.")
+            HelpRow("Soru önce 1. profilin anahtarı ve modeliyle sorulur. Kotası dolarsa, sunucu hata verirse, 25 sn cevap vermezse ya da anahtar/model sorunluysa aynı soru kendiliğinden sıradaki profillere (2., 3. … 6.) gider; hiçbiri cevap vermezse sıra baştan aynı sırayla yeniden denenir. Yalnız anahtarı ve modeli dolu profiller kullanılır; boş bırakılan atlanır. Her profilin yanındaki yukarı / aşağı oklarıyla sırayı değiştirin (profil anahtarı ve modeliyle birlikte taşınır); en üsttekine önce sorulur. Cevabı geç ya da yanlış gelen modeli aşağı alın. Anahtarı aistudio.google.com'dan alın; ücretli ya da ücretsiz olmak modelin değil anahtarın özelliğidir (faturalandırma bağlı projenin anahtarı ücretlidir), kutuyu buna göre işaretleyin. Anahtarlar yalnız bu telefonun Keychain'inde saklanır. Dikkat: ücretsiz katmanda Google gönderdiğiniz içeriği ürünlerini geliştirmek için kullanabilir.")
         }
     }
 

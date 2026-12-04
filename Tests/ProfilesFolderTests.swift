@@ -23,8 +23,9 @@ final class GeminiProfileSettingsTests: XCTestCase {
         XCTAssertEqual(s.geminiProfiles.count, GeminiProfiles.slotCount)
         XCTAssertEqual(s.geminiProfiles.map { $0.name }, GeminiProfiles.defaultNames)
         XCTAssertEqual(s.geminiProfiles.map { $0.model }, GeminiProfiles.defaultModels)
-        XCTAssertEqual(s.geminiProfiles.map { $0.free }, [false, false, false, true], "İlk üç profil ücretli anahtardır, dördüncü ücretsiz")
-        XCTAssertEqual(s.geminiKeys, ["", "", "", ""])
+        XCTAssertEqual(GeminiProfiles.slotCount, 6, "Altı sıra (kullanıcı kararı 2026-12-04; dörttü)")
+        XCTAssertEqual(s.geminiProfiles.map { $0.free }, [false, false, false, true, true, true], "İlk üç profil ücretli, son üç profil ücretsiz anahtardır")
+        XCTAssertEqual(s.geminiKeys, ["", "", "", "", "", ""])
         XCTAssertTrue(s.usableGeminiProfiles.isEmpty, "Anahtarsız profil kullanılmaz")
         XCTAssertEqual(s.primaryKey, "")
     }
@@ -42,7 +43,7 @@ final class GeminiProfileSettingsTests: XCTestCase {
         XCTAssertEqual(again.geminiProfiles[1].model, "benim-modelim")
         XCTAssertEqual(again.geminiProfiles[1].name, "Yedek")
         XCTAssertTrue(again.geminiProfiles[3].free)
-        XCTAssertEqual(again.geminiKeys, ["KEY-A", "", "", "KEY-D"], "Anahtarlar Keychain'den, kırpılmış gelir")
+        XCTAssertEqual(again.geminiKeys, ["KEY-A", "", "", "KEY-D", "", ""], "Anahtarlar Keychain'den, kırpılmış gelir")
         XCTAssertNil(defaults.string(forKey: "v3.geminiKeyV3"), "Anahtar UserDefaults'a yazılmaz")
         XCTAssertFalse((defaults.data(forKey: "v3.geminiProfiles").map { String(decoding: $0, as: UTF8.self) } ?? "").contains("KEY-A"))
     }
@@ -50,35 +51,36 @@ final class GeminiProfileSettingsTests: XCTestCase {
     func testMovingAProfileUpCarriesItsKeyAndTypeAndTheOrderIsRemembered() {
         let defaults = makeDefaults()
         let s = AppSettings(defaults: defaults)
-        s.geminiKeys = ["KEY-1", "KEY-2", "KEY-3", "KEY-4"]
+        s.geminiKeys = ["KEY-1", "KEY-2", "KEY-3", "KEY-4", "KEY-5", "KEY-6"]
         XCTAssertTrue(s.moveGeminiProfile(at: 2, by: -1))
-        XCTAssertEqual(s.geminiProfiles.map { $0.model }, [GeminiProfiles.defaultModels[0], GeminiProfiles.defaultModels[2], GeminiProfiles.defaultModels[1], GeminiProfiles.defaultModels[3]])
-        XCTAssertEqual(s.geminiProfiles.map { $0.name }, [GeminiProfiles.defaultNames[0], GeminiProfiles.defaultNames[2], GeminiProfiles.defaultNames[1], GeminiProfiles.defaultNames[3]])
-        XCTAssertEqual(s.geminiKeys, ["KEY-1", "KEY-3", "KEY-2", "KEY-4"], "Anahtar profilinin yanında gider")
-        XCTAssertEqual(s.usableGeminiProfiles.map { $0.key }, ["KEY-1", "KEY-3", "KEY-2", "KEY-4"], "Zincir yeni sırayla sorar")
-        XCTAssertEqual(s.usableGeminiProfiles.map { $0.slot }, [1, 2, 3, 4])
+        let order = [0, 2, 1, 3, 4, 5]
+        XCTAssertEqual(s.geminiProfiles.map { $0.model }, order.map { GeminiProfiles.defaultModels[$0] })
+        XCTAssertEqual(s.geminiProfiles.map { $0.name }, order.map { GeminiProfiles.defaultNames[$0] })
+        XCTAssertEqual(s.geminiKeys, ["KEY-1", "KEY-3", "KEY-2", "KEY-4", "KEY-5", "KEY-6"], "Anahtar profilinin yanında gider")
+        XCTAssertEqual(s.usableGeminiProfiles.map { $0.key }, ["KEY-1", "KEY-3", "KEY-2", "KEY-4", "KEY-5", "KEY-6"], "Zincir yeni sırayla sorar")
+        XCTAssertEqual(s.usableGeminiProfiles.map { $0.slot }, [1, 2, 3, 4, 5, 6])
         let again = AppSettings(defaults: defaults)
-        XCTAssertEqual(again.geminiKeys, ["KEY-1", "KEY-3", "KEY-2", "KEY-4"], "Sıra kalıcıdır")
+        XCTAssertEqual(again.geminiKeys, ["KEY-1", "KEY-3", "KEY-2", "KEY-4", "KEY-5", "KEY-6"], "Sıra kalıcıdır")
         XCTAssertEqual(again.geminiProfiles.map { $0.model }, s.geminiProfiles.map { $0.model })
     }
 
     func testTheFreeFlagAndTheSlowFreeModelsCanBePushedBelowThePaidOne() {
         let s = AppSettings(defaults: makeDefaults())
-        s.geminiKeys = ["A", "B", "C", "D"]
-        // Dördüncü profil (varsayılan düzende ücretsiz olan) en üste alınır: önce o sorulur
+        s.geminiKeys = ["A", "B", "C", "D", "E", "F"]
+        // Dördüncü profil (varsayılan düzende ilk ücretsiz olan) en üste alınır: önce o sorulur
         for index in [3, 2, 1] { XCTAssertTrue(s.moveGeminiProfile(at: index, by: -1)) }
-        XCTAssertEqual(s.geminiProfiles.map { $0.free }, [true, false, false, false])
+        XCTAssertEqual(s.geminiProfiles.map { $0.free }, [true, false, false, false, true, true])
         XCTAssertEqual(s.primaryKey, "D", "Bağlantı yoklaması da en üstteki profilin anahtarını kullanır")
     }
 
     func testTheFirstProfileCannotMoveUpAndTheLastCannotMoveDownAndNothingChanges() {
         let s = AppSettings(defaults: makeDefaults())
-        s.geminiKeys = ["A", "B", "C", "D"]
+        s.geminiKeys = ["A", "B", "C", "D", "E", "F"]
         XCTAssertFalse(s.moveGeminiProfile(at: 0, by: -1))
-        XCTAssertFalse(s.moveGeminiProfile(at: 3, by: 1))
+        XCTAssertFalse(s.moveGeminiProfile(at: GeminiProfiles.slotCount - 1, by: 1))
         XCTAssertFalse(s.moveGeminiProfile(at: 1, by: 2), "Yalnız birer adım")
         XCTAssertFalse(s.moveGeminiProfile(at: 7, by: -1))
-        XCTAssertEqual(s.geminiKeys, ["A", "B", "C", "D"])
+        XCTAssertEqual(s.geminiKeys, ["A", "B", "C", "D", "E", "F"])
         XCTAssertEqual(s.geminiProfiles.map { $0.name }, GeminiProfiles.defaultNames)
         XCTAssertTrue(GeminiProfiles.canMove(1, by: -1))
         XCTAssertTrue(GeminiProfiles.canMove(2, by: 1))
@@ -92,6 +94,7 @@ final class GeminiProfileSettingsTests: XCTestCase {
         XCTAssertEqual(s.geminiKeys[0], "ESKI-ANAHTAR")
         XCTAssertEqual(GeminiProfiles.keychainName(slot: 1), "geminiKeyV3", "Tek anahtarlı sürümün adı korunur")
         XCTAssertEqual(GeminiProfiles.keychainName(slot: 4), "geminiKeyV3_4")
+        XCTAssertEqual(GeminiProfiles.keychainName(slot: 6), "geminiKeyV3_6")
     }
 
     func testOnlyProfilesWithKeyAndModelAreUsable() {
@@ -101,20 +104,75 @@ final class GeminiProfileSettingsTests: XCTestCase {
         s.geminiProfiles[2].model = "   "
         XCTAssertEqual(s.usableGeminiProfiles.map { $0.slot }, [2], "Modeli boş profil zincire girmez")
         XCTAssertEqual(s.primaryKey, "K2", "İlk kullanılabilir profilin anahtarı sağlık yoklamasında kullanılır")
-        XCTAssertEqual(s.geminiProfileInfos().count, 4)
+        XCTAssertEqual(s.geminiProfileInfos().count, GeminiProfiles.slotCount)
     }
 
     func testMigratedFillsMissingSlotsAndBlankModels() {
         let saved = [GeminiProfile(name: "", model: "", free: false), GeminiProfile(name: "Benim", model: "x-model", free: true)]
         let list = GeminiProfiles.migrated(saved)
-        XCTAssertEqual(list.count, 4)
+        XCTAssertEqual(list.count, GeminiProfiles.slotCount)
         XCTAssertEqual(list[0].name, GeminiProfiles.defaultNames[0])
         XCTAssertEqual(list[0].model, GeminiProfiles.defaultModels[0])
         XCTAssertFalse(list[0].free, "Kullanıcının ücretli/ücretsiz seçimi korunur")
         XCTAssertEqual(list[1].name, "Benim")
         XCTAssertEqual(list[1].model, "x-model")
         XCTAssertEqual(list[3].model, GeminiProfiles.defaultModels[3])
-        XCTAssertEqual(GeminiProfiles.migrated(Array(repeating: saved[1], count: 9)).count, 4)
+        XCTAssertEqual(list[5].model, GeminiProfiles.defaultModels[5])
+        XCTAssertTrue(list[4].free && list[5].free, "Eksik sıralar varsayılanla (ücretsiz anahtarlı) tamamlanır")
+        XCTAssertEqual(GeminiProfiles.migrated(Array(repeating: saved[1], count: 9)).count, GeminiProfiles.slotCount)
+    }
+
+    /// Kullanıcı isteği 2026-12-04: "6 sıralı olsun; ücretli anahtar ücretlilere, ücretsiz anahtar ücretsizlere yerleşsin"
+    func testTheSavedKeysArePlacedIntoTheSixSlotsOnce() {
+        // Dört sıralı sürümden gelen kayıt: ücretli anahtar ilk üç sırada, ücretsiz anahtar dördüncüde
+        let defaults = makeDefaults()
+        let old = [GeminiProfile(name: "Ücretli Gemini 4 Neon", model: "gemini-4-neon", free: false),
+                   GeminiProfile(name: "Ücretli Gemini 4 Hydrogen", model: "gemini-4-hydrogen", free: false),
+                   GeminiProfile(name: "Ücretli Gemini 3.8 Flash", model: "gemini-3.8-flash", free: false),
+                   GeminiProfile(name: "Gemini 3.5 Flash-Lite", model: "gemini-3.5-flash-lite", free: true)]
+        defaults.set(try? JSONEncoder().encode(old), forKey: "v3.geminiProfiles")
+        Keychain.testStore = [GeminiProfiles.keychainName(slot: 1): "UCRETLI", GeminiProfiles.keychainName(slot: 2): "UCRETLI",
+                              GeminiProfiles.keychainName(slot: 3): "UCRETLI", GeminiProfiles.keychainName(slot: 4): "UCRETSIZ"]
+        let s = AppSettings(defaults: defaults)
+        XCTAssertEqual(s.geminiKeys, ["UCRETLI", "UCRETLI", "UCRETLI", "UCRETSIZ", "", ""], "Geçişten önce: yeni sıraların anahtarı boş")
+        s.applySixSlotsOnce()
+        XCTAssertEqual(s.geminiProfiles, GeminiProfiles.defaults())
+        XCTAssertEqual(s.geminiKeys, ["UCRETLI", "UCRETLI", "UCRETLI", "UCRETSIZ", "UCRETSIZ", "UCRETSIZ"])
+        XCTAssertEqual(s.usableGeminiProfiles.map { $0.model },
+                       ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"])
+        XCTAssertEqual(Set(s.usableGeminiProfiles.map { $0.identity }).count, 6, "Aynı model iki anahtarla ayrı profildir")
+        // Bir kez: kullanıcı sonradan bir sırayı değiştirirse öyle kalır
+        s.geminiKeys[5] = ""
+        s.geminiProfiles[0].model = "benim-modelim"
+        s.applySixSlotsOnce()
+        XCTAssertEqual(s.geminiKeys[5], "")
+        XCTAssertEqual(s.geminiProfiles[0].model, "benim-modelim")
+        XCTAssertEqual(AppSettings(defaults: defaults).geminiKeys, ["UCRETLI", "UCRETLI", "UCRETLI", "UCRETSIZ", "UCRETSIZ", ""], "Kalıcıdır")
+
+        // Yalnız biri varsa ötekinin sıraları boş kalır; hiç anahtar yoksa dokunulmaz
+        let paidOnly = GeminiProfiles.sixLineup(profiles: old, keys: ["P", "", "", ""])
+        XCTAssertEqual(paidOnly?.keys, ["P", "P", "P", "", "", ""])
+        XCTAssertEqual(GeminiProfiles.sixLineup(profiles: old, keys: ["", "", "", "F"])?.keys, ["", "", "", "F", "F", "F"])
+        XCTAssertNil(GeminiProfiles.sixLineup(profiles: old, keys: ["", " ", "", ""]))
+    }
+
+    /// Ayarlar'daki ortak anahtar alanları: yazılan anahtar o türdeki profillerin hepsine gider
+    func testASharedKeyIsWrittenToEveryProfileOfItsKind() {
+        let s = AppSettings(defaults: makeDefaults())
+        XCTAssertEqual(s.sharedKey(free: false), "")
+        s.setSharedKey("UCRETLI", free: false)
+        XCTAssertEqual(s.geminiKeys, ["UCRETLI", "UCRETLI", "UCRETLI", "", "", ""])
+        s.setSharedKey("UCRETSIZ", free: true)
+        XCTAssertEqual(s.geminiKeys, ["UCRETLI", "UCRETLI", "UCRETLI", "UCRETSIZ", "UCRETSIZ", "UCRETSIZ"])
+        XCTAssertEqual(s.sharedKey(free: false), "UCRETLI")
+        XCTAssertEqual(s.sharedKey(free: true), "UCRETSIZ")
+        // Profilin türü değişirse anahtar yeni türüne göre yazılır; tek profilde başka anahtar kullanılabilir
+        s.geminiProfiles[3].free = false
+        s.setSharedKey("YENI", free: false)
+        XCTAssertEqual(s.geminiKeys, ["YENI", "YENI", "YENI", "YENI", "UCRETSIZ", "UCRETSIZ"])
+        s.geminiKeys[1] = "OZEL"
+        XCTAssertEqual(s.sharedKey(free: false), "YENI", "Ortak alan o türün ilk dolu anahtarını gösterir")
+        XCTAssertEqual(s.usableGeminiProfiles.map { $0.key }, ["YENI", "OZEL", "YENI", "YENI", "UCRETSIZ", "UCRETSIZ"])
     }
 
     func testKeyKindLabelFollowsTheKey() {

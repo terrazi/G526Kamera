@@ -277,15 +277,17 @@ final class AutoStartPlanTests: XCTestCase {
     }
 
     func testThePaidKeyTakesTheFirstThreeSlotsAndAFreeKeyTheFourth() {
-        XCTAssertEqual(GeminiProfiles.defaultModels, ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"])
-        XCTAssertEqual(GeminiProfiles.defaultFree, [false, false, false, true], "Ücretli modeller en iyisinden başlayarak önde, dördüncü ücretsiz")
+        XCTAssertEqual(GeminiProfiles.defaultModels, ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash",
+                                                      "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"])
+        XCTAssertEqual(GeminiProfiles.defaultFree, [false, false, false, true, true, true], "Ücretli modeller en iyisinden başlayarak önde, son üçü ücretsiz")
+        XCTAssertEqual(Set(GeminiProfiles.defaultNames).count, 6, "Adlar ayrıdır: aynı modelin ücretli ve ücretsiz profili karışmaz")
         let old = [GeminiProfile(name: "Ücretli", model: "gemini-3.1-flash-lite", free: false), GeminiProfile(name: "A", model: "gemini-3.6-flash", free: true),
                    GeminiProfile(name: "B", model: "gemini-3.5-flash-lite", free: true), GeminiProfile(name: "C", model: "gemini-3.1-flash-lite", free: true)]
         let lineup = GeminiProfiles.paidLineup(profiles: old, keys: ["PAID", "", "FREE-2", "FREE-3"])
-        XCTAssertEqual(lineup?.keys, ["PAID", "PAID", "PAID", "FREE-2"], "Ücretli anahtar ilk üç yuvaya, ilk dolu ücretsiz anahtar dördüncüye")
+        XCTAssertEqual(lineup?.keys, ["PAID", "PAID", "PAID", "FREE-2", "FREE-2", "FREE-2"], "Ücretli anahtar ilk üç yuvaya, ilk dolu ücretsiz anahtar son üçe")
         XCTAssertEqual(lineup?.profiles, GeminiProfiles.defaults())
         XCTAssertNil(GeminiProfiles.paidLineup(profiles: old, keys: ["", "F1", "F2", "F3"]), "Ücretli anahtar yoksa dokunulmaz")
-        XCTAssertEqual(GeminiProfiles.paidLineup(profiles: old, keys: ["PAID", "", "", ""])?.keys, ["PAID", "PAID", "PAID", ""])
+        XCTAssertEqual(GeminiProfiles.paidLineup(profiles: old, keys: ["PAID", "", "", ""])?.keys, ["PAID", "PAID", "PAID", "", "", ""])
     }
 
     /// Kullanıcı kararı 2026-12-04: Google Argon'u ve 3.7 Flash'ı kaldırdı; kayıtlı profiller yeni modellere çevrilir
@@ -294,7 +296,8 @@ final class AutoStartPlanTests: XCTestCase {
                      GeminiProfile(name: "Ücretli Gemini 3.8 Flash", model: "gemini-3.8-flash", free: false),
                      GeminiProfile(name: "Ücretli Gemini 3.7 Flash", model: "gemini-3.7-flash", free: false),
                      GeminiProfile(name: "Gemini 3.5 Flash-Lite", model: "gemini-3.5-flash-lite", free: true)]
-        XCTAssertEqual(GeminiProfiles.renewed(saved), GeminiProfiles.defaults(), "Eski varsayılan düzen yeni varsayılana döner")
+        let expected = Array(GeminiProfiles.defaults().prefix(3)) + [saved[3]]
+        XCTAssertEqual(GeminiProfiles.renewed(saved), expected, "Eski dörtlü düzenin ilk üç sırası yeni modellere döner")
         XCTAssertNil(GeminiProfiles.renewed(GeminiProfiles.defaults()), "Yeni düzende değişecek bir şey yok")
         // Kullanıcının sırası, kendi yazdığı ad ve başka modeller korunur
         let own = [GeminiProfile(name: "Hızlı", model: "gemini-3.7-flash", free: false), GeminiProfile(name: "Benim", model: "gemini-9-test", free: true),
@@ -314,7 +317,7 @@ final class AutoStartPlanTests: XCTestCase {
         let settings = AppSettings(defaults: store)
         settings.geminiProfiles = saved
         settings.applyModelRenewalOnce()
-        XCTAssertEqual(settings.geminiProfiles, GeminiProfiles.defaults())
+        XCTAssertEqual(settings.geminiProfiles, expected)
         XCTAssertEqual(settings.lastAnsweredModel, "Ücretli Gemini 3.8 Flash|gemini-3.8-flash")
         // İkinci açılışta bir daha dokunulmaz: kullanıcı eski modeli bilerek geri yazdıysa öyle kalır
         settings.geminiProfiles = saved

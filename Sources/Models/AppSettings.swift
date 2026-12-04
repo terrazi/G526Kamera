@@ -115,6 +115,32 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    /// Dört sıradan altı sıraya geçiş, bir kez (kullanıcı isteği 2026-12-04: "6 sıralı olsun, anahtarlarımız ilgili yerlere yerleşsin"): kayıtlı
+    /// ücretli anahtar ilk üç sıraya, ücretsiz anahtar son üç sıraya yazılır; modeller ve adlar varsayılan altılı düzene döner. Hiç anahtar yoksa
+    /// (yeni kurulum) yapılacak bir şey yoktur: düzen zaten varsayılandır, anahtar girilince `applyPaidLineupOnce` yerleştirir.
+    func applySixSlotsOnce() {
+        guard !defaults.bool(forKey: "v4.sixSlotsApplied") else { return }
+        defaults.set(true, forKey: "v4.sixSlotsApplied")
+        guard let lineup = GeminiProfiles.sixLineup(profiles: geminiProfiles, keys: geminiKeys) else { return }
+        geminiProfiles = lineup.profiles
+        geminiKeys = lineup.keys
+    }
+
+    /// Ortak anahtar (Ayarlar'daki "Ücretli anahtar" / "Ücretsiz anahtar" alanı): o türdeki profillerin ilk dolu anahtarı
+    func sharedKey(free: Bool) -> String {
+        for (i, profile) in geminiProfiles.enumerated() where profile.free == free && i < geminiKeys.count && !geminiKeys[i].trimmed.isEmpty {
+            return geminiKeys[i]
+        }
+        return ""
+    }
+
+    /// Ortak anahtarı o türdeki (ücretli / ücretsiz) profillerin HEPSİNE yazar: aynı anahtar tek tek yapıştırılmasın (kullanıcı isteği 2026-12-04)
+    func setSharedKey(_ key: String, free: Bool) {
+        var keys = geminiKeys
+        for (i, profile) in geminiProfiles.enumerated() where profile.free == free && i < keys.count { keys[i] = key }
+        if keys != geminiKeys { geminiKeys = keys }
+    }
+
     /// Tekrar modunda iki cevap arasındaki boşluk (sn): Ayarlar'daki kaydırıcının aralığı
     static let replayGapRange: ClosedRange<Double> = 0...10
     static let defaultReplayGap: Double = 3
@@ -346,7 +372,7 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(try? JSONEncoder().encode(geminiProfiles), forKey: Key.geminiProfiles) }
     }
 
-    /// Profillerin API anahtarları (Keychain: geminiKeyV3, geminiKeyV3_2 … _4); yalnız bu telefonda saklanır
+    /// Profillerin API anahtarları (Keychain: geminiKeyV3, geminiKeyV3_2 … _6); yalnız bu telefonda saklanır
     @Published var geminiKeys: [String] {
         didSet {
             for (i, key) in geminiKeys.enumerated() {
@@ -472,7 +498,7 @@ final class AppSettings: ObservableObject {
         return true
     }
 
-    /// Zincirin gördüğü 4 profil (anahtarlarıyla, yuva sırasıyla)
+    /// Zincirin gördüğü profiller (anahtarlarıyla, yuva sırasıyla)
     func geminiProfileInfos() -> [GeminiProfileInfo] {
         return geminiProfiles.enumerated().map { i, p in
             GeminiProfileInfo(slot: i + 1, name: GeminiProfiles.displayName(p, slot: i + 1), model: p.model.trimmed,

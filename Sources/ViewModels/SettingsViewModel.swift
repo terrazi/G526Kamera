@@ -13,6 +13,8 @@ struct KeyTestResult: Equatable {
 final class SettingsViewModel: ObservableObject {
     /// Profil numarası (1…4) → son "Anahtarı dene" / yapıştırma sonucu
     @Published var keyResults: [Int: KeyTestResult] = [:]
+    /// Ortak anahtar alanlarının (false: ücretli, true: ücretsiz) yapıştırma sonucu
+    @Published var sharedKeyResults: [Bool: KeyTestResult] = [:]
     /// Şu an denenen profil (0 = yok)
     @Published var testingKeySlot = 0
     @Published var shortcutResults: [RecoveryStep: String] = [:]
@@ -85,6 +87,18 @@ final class SettingsViewModel: ObservableObject {
         let lists = (modelLists[slot], modelLists[other])
         modelLists[slot] = lists.1
         modelLists[other] = lists.0
+    }
+
+    /// Ortak anahtar alanının "Yapıştır" düğmesi: panodaki anahtar o türdeki (ücretli / ücretsiz) profillerin hepsine yazılır
+    func pasteSharedKey(free: Bool) {
+        guard let key = GeminiKey.cleanedKey(fromClipboard: UIPasteboard.general.string) else {
+            sharedKeyResults[free] = KeyTestResult(ok: false, text: "Panoda anahtar bulunamadı.")
+            return
+        }
+        settings.setSharedKey(key, free: free)
+        let problem = GeminiKey.keyShapeProblem(key)
+        let count = settings.geminiProfiles.filter { $0.free == free }.count
+        sharedKeyResults[free] = KeyTestResult(ok: problem == nil, text: problem ?? "Yapıştırıldı: \(count) profile yazıldı.")
     }
 
     func pasteKey(slot: Int) {

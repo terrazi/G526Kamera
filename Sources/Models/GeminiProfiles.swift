@@ -24,10 +24,10 @@ struct GeminiProfileInfo: Equatable {
     var identity: String { return "\(name)|\(model)|\(key)" }
 }
 
-/// 4 yedekli Gemini profili (ilk sürümdeki düzen). Soru sırayla 1 → 2 → 3 → 4 profilin kendi anahtarı ve modeliyle sorulur;
-/// kota dolarsa, sunucu hata verirse ya da cevap gecikirse sıradakine geçilir.
+/// 6 yedekli Gemini profili (4 idi; kullanıcı kararı 2026-12-04: ücretli anahtar tıkanınca güçlü modeller ücretsiz anahtarla da denensin).
+/// Soru sırayla 1 → 2 → … → 6 profilin kendi anahtarı ve modeliyle sorulur; kota dolarsa, sunucu hata verirse ya da cevap gecikirse sıradakine geçilir.
 enum GeminiProfiles {
-    static let slotCount = 4
+    static let slotCount = 6
 
     /// Keychain adı: 1. profil, tek anahtarlı sürümün adını korur (eski anahtar 1. profile gelir)
     static func keychainName(slot: Int) -> String {
@@ -39,9 +39,24 @@ enum GeminiProfiles {
     /// Model adları Google'ın uç adlarıdır (2026-12-04'te bakıldı). Bir model anahtarda açık değilse zincir sıradakine geçer.
     /// Önceki sıra (2026-11-19): Gemini 4 Argon, 3.8 Flash, 3.7 Flash. Google 3.7 Flash'ı 2026-10-08'de kaldırdı (istekleri 3.8 Flash'a yönleniyor:
     /// 2. ve 3. sıra aynı modeldi), Argon'u 2026-12-01'de kaldırdı (2026-12-15'ten sonra istekleri en ağır ve en pahalı model Carbon'a yönlenecek)
-    static let defaultNames = ["Ücretli Gemini 4 Neon", "Ücretli Gemini 4 Hydrogen", "Ücretli Gemini 3.8 Flash", "Gemini 3.5 Flash-Lite"]
-    static let defaultModels = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
-    static let defaultFree = [false, false, false, true]
+    /// 4–6. sıra (kullanıcı kararı 2026-12-04): ücretsiz anahtarla Hydrogen (ücretsiz katmandaki en yetenekli model), 3.8 Flash ve en sonda
+    /// 3.5 Flash-Lite. Ücretsiz katmanın sınırları Google'ca yayımlanmıyor (bildirilen: Hydrogen ve Flash günde 20, Flash-Lite 500 istek; proje başına).
+    static let defaultNames = ["Ücretli Gemini 4 Neon", "Ücretli Gemini 4 Hydrogen", "Ücretli Gemini 3.8 Flash",
+                               "Ücretsiz Gemini 4 Hydrogen", "Ücretsiz Gemini 3.8 Flash", "Gemini 3.5 Flash-Lite"]
+    static let defaultModels = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    static let defaultFree = [false, false, false, true, true, true]
+
+    /// Kayıtlı anahtarlar altı sıralı varsayılan düzene yerleştirilir (kullanıcı isteği 2026-12-04; bkz. `AppSettings.applySixSlotsOnce`):
+    /// ücretli anahtar ücretli sıraların, ücretsiz anahtar ücretsiz sıraların hepsine yazılır; modeller ve adlar varsayılana döner.
+    /// Hiç anahtar yoksa nil. Biri yoksa onun sıraları boş kalır (boş anahtarlı profil zincire girmez).
+    static func sixLineup(profiles: [GeminiProfile], keys: [String]) -> (profiles: [GeminiProfile], keys: [String])? {
+        let pairs = Array(zip(profiles, keys))
+        let paid = pairs.first(where: { !$0.0.free && !$0.1.trimmed.isEmpty })?.1.trimmed ?? ""
+        let free = pairs.first(where: { $0.0.free && !$0.1.trimmed.isEmpty })?.1.trimmed ?? ""
+        guard !paid.isEmpty || !free.isEmpty else { return nil }
+        let lineup = defaults()
+        return (lineup, lineup.map { $0.free ? free : paid })
+    }
 
     /// Google'ın kaldırdığı modeller ve yerlerine yazılan (ad, model). Ad yalnız eski varsayılan adsa değişir: kullanıcının kendi yazdığı ad korunur
     static let retiredArgon = (name: "Ücretli Gemini 4 Argon", model: "gemini-4-argon")
@@ -72,7 +87,7 @@ enum GeminiProfiles {
     }
 
     /// Kayıtlı profilleri yeni düzene çevirir (bir kez; bkz. `AppSettings.applyPaidLineupOnce`): ücretli anahtar ilk üç yuvaya, bir ücretsiz anahtar
-    /// dördüncü yuvaya yazılır, modeller ve adlar varsayılana döner. Ücretli anahtar yoksa hiçbir şeye dokunulmaz (nil).
+    /// ücretsiz yuvalara yazılır, modeller ve adlar varsayılana döner. Ücretli anahtar yoksa hiçbir şeye dokunulmaz (nil).
     static func paidLineup(profiles: [GeminiProfile], keys: [String]) -> (profiles: [GeminiProfile], keys: [String])? {
         let pairs = Array(zip(profiles, keys))
         guard let paid = pairs.first(where: { !$0.0.free && !$0.1.trimmed.isEmpty })?.1.trimmed else { return nil }
