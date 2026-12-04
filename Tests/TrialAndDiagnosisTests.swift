@@ -362,7 +362,10 @@ final class TrialFlowTests: XCTestCase {
     // MARK: Gerçek çekimin teşhisi ve cevaplanmayan sorular
 
     func testTheDiagnosisOfARealCaptureIsSpokenRightAfterTheDoneSentence() async {
-        let blurry = CaptureDiagnosis(windows: 40, readableWindows: 0, medianSharpness: 12, questionNumbers: [])
+        // 12 pencere: gönderilmeyecek kadar kötü sayılmaz (hüküm için en az `unsendableMinWindows` pencere gerekir; kullanıcı kararı 2026-12-04 ile
+        // çok pencereli, hiç soru görülmeyen ve neredeyse hiç okunamayan tarama artık gönderilmiyor; bkz. `testAScanTooBadToSendIsNotSentAndARescanIsAsked`)
+        let blurry = CaptureDiagnosis(windows: 12, readableWindows: 0, medianSharpness: 12, questionNumbers: [])
+        XCTAssertFalse(blurry.unsendable)
         let h = harness(seriesResults: [series(photos: 16, readable: false, diagnosis: blurry)], pageReplies: [.success([FakeAnswering.reply(1)])])
         _ = await h.startListening()
         say(h, "başla")
