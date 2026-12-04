@@ -177,6 +177,9 @@ final class SessionViewModel: ObservableObject {
         /// Bekleyen bir çekim, internet çalışırken bile bu kadar kez gönderilemezse (hep hata ya da zaman aşımı) o test için beklemeye alınır:
         /// her soru sınırında yeniden denemek sınavı yavaşlatırdı. Çekim SİLİNMEZ; klasörde durur ve sonraki testte yeniden denenir.
         static let pendingSendAttempts = 3
+        /// Art arda en çok bu kadar tarama "gönderilmeyecek kadar kötü" diye geri çevrilir (bkz. `CaptureDiagnosis.unsendable`); sonraki yine kötü
+        /// görünse de gönderilir: telefonun yazı tanıması yanılıyorsa (el yazısı, çok küçük yazı) kullanıcı hiç gönderemez duruma düşmesin
+        static let maxRejectedScans = 2
         /// "Programı kapat" düğmesi: basılı tutma süresi (sn) ve günlüğün/panonun yazılması için kapanıştan önceki kısa bekleme
         static let closeHold: TimeInterval = 3
         static let closeDelay: TimeInterval = 0.4
@@ -489,6 +492,8 @@ final class SessionViewModel: ObservableObject {
     var sendFailures: [UUID: Int] = [:]
     /// Kendiliğinden yeniden gönderilmesi denenmiş bekleyen çekimler (bkz. `resendablePending`)
     var retriedShots = Set<UUID>()
+    /// Art arda geri çevrilen (gönderilmeyecek kadar kötü) tarama sayısı (bkz. `Timing.maxRejectedScans`)
+    var rejectedScansInARow = 0
     var answerWaitElapsed: TimeInterval = 0
 
     init(settings: AppSettings, deps: SessionDependencies, camera: CameraSettings = CameraSettings()) {

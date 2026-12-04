@@ -142,9 +142,23 @@ extension SessionViewModel {
             result = await repairLoop(cameraName: cameraName, speaks: false, operation: operation, interrupted: interrupted)
         }
         // Alınan sayfalar telefondaki klasöre yazılır: internete dönüş sürerken kesinti olsa da kaybolmaz
+        // Gönderilmeyecek kadar kötü tarama (kullanıcı kararı 2026-12-04; bkz. `CaptureDiagnosis.unsendable`) bekleyenlere GİRMEZ: klasörde
+        // "Gönderilemeyen"e taşınır (incelenebilsin), Gemini'ye gitmez ve yeniden tarama istenir. Art arda `Timing.maxRejectedScans` kezden sonra
+        // yine kötü görünen tarama gönderilir (`forcedScan`).
+        var rejectedScan = false
+        var forcedScan = false
         if case .success(let series) = result {
             let kept = deps.captureStore.keep(shapedShot(series.shot, isPassage: false), kind: .page)
-            keepPending(kept)
+            let bad = series.diagnosis?.unsendable ?? false
+            if bad, rejectedScansInARow < Timing.maxRejectedScans {
+                rejectedScan = true
+                rejectedScansInARow += 1
+                deps.captureStore.markUnsendable(kept, reason: "Tarama gönderilmedi: " + (series.diagnosis?.unsendableNote ?? ""))
+            } else {
+                forcedScan = bad
+                rejectedScansInARow = 0
+                keepPending(kept)
+            }
             result = .success(PageSeries(shot: kept, planned: series.planned, failure: series.failure, readable: series.readable,
                                          diagnosis: series.diagnosis, report: series.report))
         }
@@ -188,6 +202,25 @@ extension SessionViewModel {
             } else {
                 await repairInternetAfterCamera(Say.cameraFailedOffline(failure))
             }
+        case .success(let series) where rejectedScan:
+            rememberShot(series.shot)
+            series.shot.discard()   // yalnız kalıcı klasöre yazılamamış (geçici) çekimin videosunu siler
+            let text = Say.seriesUnsendable(blurry: (series.diagnosis?.medianSharpness ?? 0) < CaptureDiagnosis.blurrySharpness)
+            tlog("[kamera] tarama GÖNDERİLMEDİ (gönderilmeyecek kadar kötü): \(series.diagnosis?.unsendableNote ?? ""); çekim Gönderilemeyen klasöründe, "
+                 + "yeniden tarama isteniyor (art arda \(rejectedScansInARow). kez); internet \(online ? "geldi" : "gelmedi")")
+            if online {
+                clearWarning("kamera")
+                guard await speakNotice(text) else {
+                    offerCamera = true
+                    return
+                }
+                armCameraOffer()
+                beginListening()
+            } else if offlineCapture {
+                await continueOffline(text)
+            } else {
+                await repairInternetAfterCamera(text)
+            }
         case .success(let series):
             rememberShot(series.shot)
             let taken = series.shot.pageCount
@@ -196,7 +229,9 @@ extension SessionViewModel {
                 clearWarning("kamera")
                 // Çekimin teşhisi (bulanık, çok yakın, yazı yok, görünmeyen numaralar) aynı cümlede söylenir: kullanıcı bir sonraki çekimi buna göre düzeltir
                 let advice = series.diagnosis?.spoken ?? ""
-                let done = Say.seriesDone(taken: taken, planned: series.planned, readable: series.readable) + (advice.isEmpty ? "" : " " + advice)
+                if forcedScan { tlog("[kamera] tarama yine kötü görünüyor (\(series.diagnosis?.unsendableNote ?? "")); art arda \(Timing.maxRejectedScans) kez geri çevrildiği için bu kez gönderiliyor") }
+                let done = (forcedScan ? Say.seriesSentAnyway + " " : "")
+                    + Say.seriesDone(taken: taken, planned: series.planned, readable: series.readable) + (advice.isEmpty ? "" : " " + advice)
                 guard await speakNotice(done) else { return }   // kesildi: PDF bekliyor, onarımdan sonra gönderilir
                 // PDF bekleyenlerdedir: dinleme açılırken gönderilir (bkz. `beginListening`, `sendPendingShots`); cevaplar okunur, bitince yeni oturum sorulur
                 armCameraOffer()

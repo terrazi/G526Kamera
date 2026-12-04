@@ -51,6 +51,74 @@ final class PageSeriesTests: XCTestCase {
 
     // MARK: Akış
 
+    /// Gerçek olay 2026-12-03 21:22: 246 pencerenin 12'sinin yazısı okundu, hiç soru görülmedi
+    private func badScan() -> Result<PageSeries, CameraFailure> {
+        var diagnosis = CaptureDiagnosis()
+        diagnosis.windows = 246
+        diagnosis.readableWindows = 12
+        diagnosis.medianSharpness = 20
+        return .success(PageSeries(shot: FakeCamera.page(1, photos: 83), planned: 83, failure: nil, readable: false, diagnosis: diagnosis))
+    }
+
+    func testTheScanIsUnsendableOnlyWhenNoQuestionWasSeenAndAlmostNothingWasRead() {
+        var d = CaptureDiagnosis()
+        d.windows = 246
+        d.readableWindows = 12
+        XCTAssertTrue(d.unsendable)
+        d.questionNumbers = [18]
+        XCTAssertFalse(d.unsendable, "Bir soru numarası görüldüyse tarama gider")
+        d.questionNumbers = []
+        d.readableWindows = 30
+        XCTAssertFalse(d.unsendable, "Karelerin onda birinden fazlası okunduysa tarama gider")
+        d.windows = 12
+        d.readableWindows = 0
+        XCTAssertFalse(d.unsendable, "Az pencereli (yarıda kesilmiş) çekimde hüküm verilmez")
+        XCTAssertFalse(CaptureDiagnosis().unsendable, "Yazı tanıma çalışmadıysa hüküm verilmez")
+        XCTAssertTrue(Say.seriesUnsendable(blurry: true).contains("Görüntü bulanık"))
+        XCTAssertTrue(Say.seriesUnsendable(blurry: false).contains("Sayfa kadrajda olmayabilir"))
+        XCTAssertTrue(Say.seriesUnsendable(blurry: false).hasSuffix("Kamerayı sayfaya doğrultup yeniden tarayın."))
+    }
+
+    /// Kullanıcı kararı 2026-12-04: gönderilmeyecek kadar kötü tarama Gemini'ye gitmez, yeniden tarama istenir
+    func testAScanTooBadToSendIsNotSentAndARescanIsAsked() async {
+        let h = harness(seriesResults: [badScan(), series()], pageReplies: [.success([FakeAnswering.reply(1)])], archive: true)
+        _ = await h.startListening()
+        reply(h, "başla")
+        let refused = Say.seriesUnsendable(blurry: true)
+        let asked = await waitUntil(45) { h.speaker.spoken.contains(refused) && self.questionOpen(h) }
+        XCTAssertTrue(asked, "\(h.speaker.spoken)")
+        XCTAssertTrue(h.answering.pageCalls.isEmpty, "Kötü tarama Gemini'ye gitmez")
+        XCTAssertTrue(h.vm.pendingShots.isEmpty, "Kötü tarama bekleyenlere girmez")
+        XCTAssertEqual(h.fileStore?.summary().unsendable, 1, "Çekim silinmez: Gönderilemeyen klasöründe durur")
+        XCTAssertEqual(h.fileStore?.summary().pending, 0)
+        XCTAssertEqual(h.vm.rejectedScansInARow, 1)
+        // Yeniden tarama: iyi tarama olağan yoldan gider
+        reply(h, "başla")
+        let done = await waitUntil(45) { h.vm.answers.count == 1 && self.questionOpen(h) }
+        XCTAssertTrue(done, "\(h.speaker.spoken)")
+        XCTAssertEqual(h.answering.pageCalls.count, 1)
+        XCTAssertEqual(h.answering.pageCalls.first?.shot.pageCount, 75)
+        XCTAssertEqual(h.vm.rejectedScansInARow, 0)
+    }
+
+    /// Kural yanılıyorsa kullanıcı kilitlenmesin: art arda iki kez geri çevrildikten sonra yine kötü görünen tarama gönderilir
+    func testAfterTwoRefusalsInARowTheNextBadScanIsSentAnyway() async {
+        let h = harness(seriesResults: [badScan(), badScan(), badScan()], pageReplies: [.success([FakeAnswering.reply(1)])])
+        _ = await h.startListening()
+        let refused = Say.seriesUnsendable(blurry: true)
+        for round in 1...T.maxRejectedScans {
+            reply(h, "başla")
+            let asked = await waitUntil(45) { h.speaker.spoken.filter { $0 == refused }.count == round && self.questionOpen(h) }
+            XCTAssertTrue(asked, "\(round). tarama geri çevrilmedi: \(h.speaker.spoken)")
+        }
+        XCTAssertTrue(h.answering.pageCalls.isEmpty)
+        reply(h, "başla")
+        let done = await waitUntil(45) { h.vm.answers.count == 1 && self.questionOpen(h) }
+        XCTAssertTrue(done, "\(h.speaker.spoken)")
+        XCTAssertEqual(h.answering.pageCalls.count, 1, "Üçüncü kötü tarama gönderilir")
+        XCTAssertTrue(h.speaker.spoken.contains { $0.hasPrefix(Say.seriesSentAnyway) }, "\(h.speaker.spoken)")
+    }
+
     func testYesStartsASessionAndAllTheAnswersOfTheSinglePdfAreReadInOrder() async {
         let h = harness(seriesResults: [series()],
                         pageReplies: [.success([FakeAnswering.reply(1), FakeAnswering.reply(2), FakeAnswering.reply(3)])])

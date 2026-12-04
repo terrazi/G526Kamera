@@ -616,6 +616,14 @@ enum Say {
         if !readable { return "Çekim bitti. Yazı net okunamadı; en net \(taken) görüntü yine de Gemini'ye gönderiliyor." }
         return "Çekim bitti. \(taken) net görüntü seçildi, Gemini'ye gönderiliyor."
     }
+    /// Tarama gönderilmeyecek kadar kötü (kullanıcı kararı 2026-12-04; bkz. `CaptureDiagnosis.unsendable`): Gemini'ye gitmez, yeniden tarama istenir
+    static func seriesUnsendable(blurry: Bool) -> String {
+        return "Tarama gönderilmedi: hiçbir soru görülmedi ve karelerin neredeyse hiçbirinde yazı okunamadı. "
+            + (blurry ? "Görüntü bulanık; kamera sayfaya çok yakın ya da odak dışı olabilir. " : "Sayfa kadrajda olmayabilir. ")
+            + "Kamerayı sayfaya doğrultup yeniden tarayın."
+    }
+    /// Art arda `Timing.maxRejectedScans` tarama geri çevrildikten sonra yine kötü görünen tarama gönderilir (kural yanılıyorsa kullanıcı kilitlenmesin)
+    static let seriesSentAnyway = "Tarama yine kötü görünüyor; bu kez gönderiliyor."
     /// Oturum bitti ama internet gelmedi
     static let seriesSavedOffline = "Çekim bitti ama internet gelmedi. Görüntüler telefonda saklandı; internet gelince gönderilecek."
     /// Toplu çekimin PDF'i gönderilirken (bekleyen birkaç tane varsa hangisi olduğu söylenir)

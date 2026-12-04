@@ -1,7 +1,7 @@
 import Foundation
 
 /// Çekimin teşhisi (kullanıcı kararı 2026-11-17): kamera sayfaya çok yakınsa, görüntü bulanıksa ya da kadraj bazı soruları kaçırıyorsa çekim bittiğinde
-/// kullanıcıya TEK cümleyle söylenir ve bir sonraki çekim buna göre düzeltilir. Gönderimi engellemez (çekim her durumda Gemini'ye gider).
+/// kullanıcıya TEK cümleyle söylenir ve bir sonraki çekim buna göre düzeltilir. Gönderimi engellemez; tek istisna gönderilmeyecek kadar kötü taramadır (kullanıcı kararı 2026-12-04; bkz. `unsendable`).
 ///
 /// Ölçüler çekim sırasında zaten hesaplanır: pencere kazananlarının netliği, telefonun yazı tanımasının okuyabildiği pencere sayısı ve karelerde görülen
 /// soru numaraları. Eşikler cihazda sınanmadı: "Deneme çekimi" raporunda ham sayılar yazılır, eşikler oradan ayarlanır.
@@ -44,6 +44,22 @@ struct CaptureDiagnosis: Equatable {
 
     var readableRatio: Double {
         return windows == 0 ? 0 : Double(readableWindows) / Double(windows)
+    }
+
+    /// Gönderilmeyecek kadar kötü tarama (kullanıcı kararı 2026-12-04; önceki karar 2026-11-17 "çekim her durumda gider" idi): hiç soru numarası
+    /// görülmedi VE karelerin neredeyse hiçbirinde yazı okunamadı. İkisi birlikte aranır: yazı tanıma tek başına güvenilir değildir (soru var ama numarası
+    /// okunamamış olabilir). Gerçek olay 2026-12-03 21:22: 246 pencerenin 234'ü okunamadı, hiç soru görülmedi; tarama yine de gitti, üç ücretli model
+    /// 240 + 150 + 150 sn cevap vermedi. Az pencereli (yarıda kesilmiş) çekimde hüküm verilmez
+    static let unsendableMinWindows = 20
+    static let unsendableReadableRatio = 0.10
+
+    var unsendable: Bool {
+        return windows >= CaptureDiagnosis.unsendableMinWindows && questionNumbers.isEmpty && readableRatio < CaptureDiagnosis.unsendableReadableRatio
+    }
+
+    /// Günlük için: taramanın neden gönderilmediği
+    var unsendableNote: String {
+        return "\(windows) pencereden \(readableWindows) tanesinin yazısı okundu, soru numarası görülmedi, ortanca netlik \(Int(medianSharpness.rounded()))"
     }
 
     var hint: Hint {
