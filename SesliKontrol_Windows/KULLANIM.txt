@@ -1,4 +1,4 @@
-SESLI KONTROL - WINDOWS SURUMU 4.9
+SESLI KONTROL - WINDOWS SURUMU 4.10
 ==================================
 iPhone programinin son surumunun (885ddbc) Windows karsiligidir: ayni tarama duzeni, ayni Gemini talimati, ayni cevap
 bicimi (Soru N, sik sozcugu, cevap metni), ayni model sirasi ve "kaynaklara gore cevaplama".
@@ -41,6 +41,14 @@ DAHA DOGRU COZUM ICIN (4.1 ile geldi, Ayarlar > Gemini)
                            olunca her soru daha dikkatli cozulur. Parcalarin ucu birden sorulur, cevaplar belge sirasiyla
                            yazilir ve okunur. Bir parca cevaplanamazsa digerleri yine gelir; eksik sayfalar notlarda yazar.
   * Model basina bekleme : 240 saniyedir (yuksek dusunme duzeyi daha uzun surebilir).
+
+4.10 ILE GELENLER
+  * Modeller yenilendi   : Google, Gemini 3.7 Flash'i kaldirdi (istekleri 3.8 Flash'a yonleniyor; 2. ve 3. sira ayni modeldi) ve
+                           Gemini 4 Argon'u kaldirdi (15 Aralik 2026'dan sonra istekleri en agir ve en pahali model Carbon'a
+                           yonlenecek). Yeni sira: 1. Gemini 4 Neon (gemini-4-neon), 2. Gemini 4 Hydrogen (gemini-4-hydrogen),
+                           3. Gemini 3.8 Flash (gemini-3.8-flash), 4. Gemini 3.5 Flash-Lite. Kayitli ayarlarinizdaki eski
+                           model adlari bir kez kendiliginden degistirilir; sira, anahtarlar, kendi yazdiginiz adlar ve baska
+                           modeller korunur. Sonra Ayarlar > Gemini bolumunden dilediginiz gibi degistirebilirsiniz.
 
 4.9 ILE GELENLER
   * Kotu tarama gitmez   : kamera sayfayi gormediyse (karelerin en az onda dokuzu bozuk ya da icinde okunacak yazi olmayacak kadar

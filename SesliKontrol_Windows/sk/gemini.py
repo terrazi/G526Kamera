@@ -145,7 +145,7 @@ def _checked(status, data, model="", prefix=""):
 def thinking_level(model, setting="auto"):
     """İsteğe konacak thinkingLevel ya da None (iPhone'daki kuralın aynısı). "high": Gemini 3 ve sonrası ile Gemma'da "high" istenir;
     Gemini 2.x bu ayarı tanımaz, ona gönderilmez. "auto": yalnız Gemma'da "high" (Gemma düşünmeyi bu ayarla açar), Gemini'de modelin
-    kendi varsayılanı (Gemini 4 Argon'da orta, Flash-Lite'ta en düşük)."""
+    kendi varsayılanı (modele göre değişir; Flash-Lite'ta en düşük)."""
     name = (model or "").lower().replace("models/", "")
     if setting != "high":
         return "high" if name.startswith("gemma") else None

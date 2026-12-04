@@ -164,7 +164,7 @@ def test_pdf_ve_talimat_ayri_parcalar_olarak_gider(fake, settings):
     from sk import answers as A
     fake.answer("Soru 1, Adana, Bir\nSoru 2, Bursa, İki")
     reply = A.AnswerService(settings).ask(pdf_bytes(), A.DOC_SYSTEM, A.doc_text(1, "s.pdf"), "s.pdf")
-    assert [r["number"] for r in reply.answers] == [1, 2] and reply.model == "Ücretli Gemini 4 Argon"
+    assert [r["number"] for r in reply.answers] == [1, 2] and reply.model == "Ücretli Gemini 4 Neon"
     body = fake.bodies()[0]
     parts = body["contents"][0]["parts"]
     assert parts[0]["inlineData"]["mimeType"] == "application/pdf" and "bütün soruları çöz" in parts[1]["text"]
@@ -172,7 +172,7 @@ def test_pdf_ve_talimat_ayri_parcalar_olarak_gider(fake, settings):
     assert body["systemInstruction"]["parts"][1]["text"] == A.SOLVE_SECTION, "çözüm kuralları okuma talimatına eklenir"
     assert body["generationConfig"] == {"mediaResolution": "MEDIA_RESOLUTION_HIGH", "thinkingConfig": {"thinkingLevel": "high"}}
     method, path, headers, _ = fake.requests[0]
-    assert path == "/v1beta/models/gemini-4-argon:generateContent" and headers["x-goog-api-key"] == "ANAHTAR-1"
+    assert path == "/v1beta/models/gemini-4-neon:generateContent" and headers["x-goog-api-key"] == "ANAHTAR-1"
 
 
 def test_model_hata_verirse_siradaki_model_cevaplar(fake, settings):
@@ -181,9 +181,9 @@ def test_model_hata_verirse_siradaki_model_cevaplar(fake, settings):
     fake.answer("yoğun", status=503)
     fake.answer("Soru 9, Ceyhan, Dokuz")
     reply = A.AnswerService(settings, sleep=lambda s: None).ask(pdf_bytes(), A.DOC_SYSTEM, "x")
-    assert reply.model == "Ücretli Gemini 3.8 Flash" and reply.notes == ["Cevap Ücretli Gemini 3.8 Flash modelinden geldi."]
-    assert [p for p in fake.paths() if "generateContent" in p] == ["POST /v1beta/models/gemini-4-argon:generateContent",
-                                                                  "POST /v1beta/models/gemini-3.8-flash:generateContent"]
+    assert reply.model == "Ücretli Gemini 4 Hydrogen" and reply.notes == ["Cevap Ücretli Gemini 4 Hydrogen modelinden geldi."]
+    assert [p for p in fake.paths() if "generateContent" in p] == ["POST /v1beta/models/gemini-4-neon:generateContent",
+                                                                  "POST /v1beta/models/gemini-4-hydrogen:generateContent"]
 
 
 def test_anahtar_yoksa_acik_bir_hata_verilir(home):
@@ -530,20 +530,20 @@ def test_cevap_vermeyen_model_sonraki_gonderimde_sona_alinir(settings, monkeypat
     service.clock = lambda: now[0]
     failures[:] = [G.GeminiError("Gemini 150 sn içinde cevap vermedi.", "network", timed_out=True)]
     service.ask(pdf_bytes(), A.DOC_SYSTEM, "x")
-    assert calls == ["gemini-4-argon", "gemini-3.8-flash"]
+    assert calls == ["gemini-4-neon", "gemini-4-hydrogen"]
     del calls[:]
     service.ask(pdf_bytes(), A.DOC_SYSTEM, "x")
-    assert calls == ["gemini-3.8-flash"], "cevap vermeyen model beklenmedi; istek doğrudan cevap veren modele gitti"
+    assert calls == ["gemini-4-hydrogen"], "cevap vermeyen model beklenmedi; istek doğrudan cevap veren modele gitti"
     # 429 döndüren de sona alınır; cevap verince yerine döner; süre dolunca yeniden kendi sırasında denenir
     del calls[:]
     failures[:] = [G.GeminiError("Kota ya da hız sınırı aşıldı.", "quota", 429)]
     service.ask(pdf_bytes(), A.DOC_SYSTEM, "x")
-    assert calls == ["gemini-3.8-flash", "gemini-4-argon"], "ikisi de sondaysa yuva sırası; cevap birinciden geldi"
+    assert calls == ["gemini-4-hydrogen", "gemini-4-neon"], "ikisi de sondaysa yuva sırası; cevap birinciden geldi"
     del calls[:]
     service.ask(pdf_bytes(), A.DOC_SYSTEM, "x")
-    assert calls == ["gemini-4-argon"], "cevap veren model yerine döndü, 429 veren sonda"
+    assert calls == ["gemini-4-neon"], "cevap veren model yerine döndü, 429 veren sonda"
     now[0] += A.SLOW_PENALTY + 1
-    assert [p["model"] for p in service.file_order(A.profiles(settings))][:2] == ["gemini-4-argon", "gemini-3.8-flash"]
+    assert [p["model"] for p in service.file_order(A.profiles(settings))][:2] == ["gemini-4-neon", "gemini-4-hydrogen"]
 
 
 def test_googlein_hata_aciklamasi_gunluk_icin_alinir():
@@ -858,3 +858,31 @@ def test_ekran_dugmeleri_ve_sesli_komutlar_ayni_isi_yapar(fake, settings, home):
     finally:
         app.stop()
         server.shutdown()
+
+
+# ------------------------------------------------------------------ kaldırılan modeller (kullanıcı kararı 4.12.2026)
+def test_kaldirilan_modeller_kayitli_ayarlarda_bir_kez_yenilenir(tmp_path):
+    import json
+    from sk import settings as S
+    old = {"p1_name": "Ücretli Gemini 4 Argon", "p1_model": "gemini-4-argon", "p2_name": "Ücretli Gemini 3.8 Flash", "p2_model": "gemini-3.8-flash",
+           "p3_name": "Ücretli Gemini 3.7 Flash", "p3_model": "gemini-3.7-flash", "p4_name": "Gemini 3.5 Flash-Lite", "p4_model": "gemini-3.5-flash-lite",
+           "scan_seconds": 45}
+    folder = str(tmp_path)
+    with open(tmp_path / "ayarlar.json", "w", encoding="utf-8") as f:
+        json.dump(old, f)
+    s = S.Settings(folder)
+    assert [s["p%d_model" % n] for n in range(1, 5)] == ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    assert [s["p%d_name" % n] for n in range(1, 4)] == ["Ücretli Gemini 4 Neon", "Ücretli Gemini 4 Hydrogen", "Ücretli Gemini 3.8 Flash"]
+    assert s["scan_seconds"] == 45, "öteki ayarlara dokunulmaz"
+    # Kullanıcı eski modeli bilerek geri yazarsa (kayıt "yenilendi" bilgisini de yazar) bir daha değiştirilmez
+    s.update({"p1_model": "gemini-4-argon"})
+    assert S.Settings(folder)["p1_model"] == "gemini-4-argon"
+    # Kullanıcının sırası, kendi adı ve başka modeller korunur; yalnız 3.8 Flash varsa ona dokunulmaz
+    own = {"p1_name": "Hızlı", "p1_model": "gemini-3.7-flash", "p2_name": "Benim", "p2_model": "gemini-9-test",
+           "p3_name": "En iyi", "p3_model": " Gemini-4-Argon ", "p4_name": "", "p4_model": ""}
+    assert S.renew_models(own) is True
+    assert [own["p%d_model" % n] for n in range(1, 4)] == ["gemini-3.8-flash", "gemini-9-test", "gemini-4-neon"]
+    assert [own["p%d_name" % n] for n in range(1, 4)] == ["Hızlı", "Benim", "En iyi"]
+    only = {"p1_name": "Ücretli Gemini 3.8 Flash", "p1_model": "gemini-3.8-flash"}
+    assert S.renew_models(only) is False and only["p1_model"] == "gemini-3.8-flash"
+    assert S.renew_models(dict(S.DEFAULTS)) is False, "yeni varsayılanlarda değişecek bir şey yok"

@@ -82,9 +82,12 @@ DEFAULTS = {
     "high_resolution": True,      # Gemini görüntüyü yüksek çözünürlükte okusun
     "extra_instruction": "",      # kullanıcının Gemini'ye ek talimatı (boş olabilir)
     # ---- Gemini: sırayla denenen dört model, her birinin kendi anahtarı
-    "p1_name": "Ücretli Gemini 4 Argon", "p1_model": "gemini-4-argon", "p1_key": "",
-    "p2_name": "Ücretli Gemini 3.8 Flash", "p2_model": "gemini-3.8-flash", "p2_key": "",
-    "p3_name": "Ücretli Gemini 3.7 Flash", "p3_model": "gemini-3.7-flash", "p3_key": "",
+    # Sıra 4.12.2026'da yenilendi: Google 3.7 Flash'ı kaldırdı (istekleri 3.8 Flash'a yönleniyor: 2. ve 3. sıra aynı modeldi), Argon'u kaldırdı
+    # (15.12.2026'dan sonra istekleri en ağır ve en pahalı model Carbon'a yönlenecek). Eski sıra: Argon, 3.8 Flash, 3.7 Flash
+    "p1_name": "Ücretli Gemini 4 Neon", "p1_model": "gemini-4-neon", "p1_key": "",
+    "p2_name": "Ücretli Gemini 4 Hydrogen", "p2_model": "gemini-4-hydrogen", "p2_key": "",
+    "p3_name": "Ücretli Gemini 3.8 Flash", "p3_model": "gemini-3.8-flash", "p3_key": "",
+    "models_renewed": False,      # kayıtlı ayarlardaki kaldırılmış modeller yenileriyle bir kez değiştirildi mi (bkz. renew_models)
     "p4_name": "Gemini 3.5 Flash-Lite", "p4_model": "gemini-3.5-flash-lite", "p4_key": "",
     "wait_limit": 240,            # bir modelin cevabı için beklenen süre (sn); dolunca sıradaki model denenir
     "thinking": "high",           # high: Gemini'den en yüksek düşünme düzeyi istenir | auto: modelin kendi varsayılanı
@@ -137,6 +140,34 @@ def _coerce(key, value):
     return value
 
 
+RETIRED_ARGON = ("Ücretli Gemini 4 Argon", "gemini-4-argon")
+RETIRED_FLASH = ("Ücretli Gemini 3.7 Flash", "gemini-3.7-flash")
+KEPT_FLASH = ("Ücretli Gemini 3.8 Flash", "gemini-3.8-flash")
+
+
+def renew_models(values):
+    """Kayıtlı ayarlardaki kaldırılmış modelleri yenileriyle değiştirir (kullanıcı kararı 4.12.2026); değişen var mı döner. Sıra ve anahtarlar
+    korunur: Argon -> Neon; 3.7 Flash -> 3.8 Flash; ikisi de varsa (3.7'nin istekleri zaten 3.8'e gittiği için aynı model iki kez deneniyordu)
+    eski 3.8 Flash satırı Hydrogen olur. Ad yalnız eski varsayılan adsa değişir; kullanıcının kendi yazdığı ad ve başka modeller korunur."""
+    def model(n):
+        return str(values.get("p%d_model" % n, "")).strip().lower()
+
+    both = any(model(n) == KEPT_FLASH[1] for n in range(1, 5)) and any(model(n) == RETIRED_FLASH[1] for n in range(1, 5))
+    plan = {RETIRED_ARGON[1]: (RETIRED_ARGON[0], 1), RETIRED_FLASH[1]: (RETIRED_FLASH[0], 3)}
+    if both:
+        plan[KEPT_FLASH[1]] = (KEPT_FLASH[0], 2)
+    changed = False
+    for n, current in [(n, model(n)) for n in range(1, 5)]:
+        if current not in plan:
+            continue
+        old_name, slot = plan[current]
+        values["p%d_model" % n] = DEFAULTS["p%d_model" % slot]
+        if str(values.get("p%d_name" % n, "")).strip() in ("", old_name):
+            values["p%d_name" % n] = DEFAULTS["p%d_name" % slot]
+        changed = True
+    return changed
+
+
 class Settings:
     def __init__(self, directory=None):
         self.dir = directory or data_dir()
@@ -145,6 +176,7 @@ class Settings:
         self._path = os.path.join(self.dir, "ayarlar.json")
         self._secret_path = os.path.join(self.dir, "gizli.bin")
         self._load()
+        self._values["models_renewed"] = True   # yenileme _load içinde bir kez yapıldı (sonraki kayıtla dosyaya yazılır)
 
     def _load(self):
         try:
@@ -159,6 +191,9 @@ class Settings:
             # 4.0'dan kalan ayar dosyası ("thinking" yok): eski varsayılan bekleme süresi (150 sn) yüksek düşünme düzeyine kısa gelir
             if "thinking" not in data and data.get("wait_limit") == 150:
                 self._values["wait_limit"] = DEFAULTS["wait_limit"]
+            # Kaldırılan modeller bir kez yenilenir; sonra kullanıcı eski adı bilerek geri yazarsa öyle kalır
+            if not self._values.get("models_renewed"):
+                renew_models(self._values)
         except (OSError, ValueError):
             pass
         try:
