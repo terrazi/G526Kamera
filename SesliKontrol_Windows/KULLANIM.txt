@@ -1,4 +1,4 @@
-SESLI KONTROL - WINDOWS SURUMU 4.10
+SESLI KONTROL - WINDOWS SURUMU 4.11
 ==================================
 iPhone programinin son surumunun (885ddbc) Windows karsiligidir: ayni tarama duzeni, ayni Gemini talimati, ayni cevap
 bicimi (Soru N, sik sozcugu, cevap metni), ayni model sirasi ve "kaynaklara gore cevaplama".
@@ -41,6 +41,19 @@ DAHA DOGRU COZUM ICIN (4.1 ile geldi, Ayarlar > Gemini)
                            olunca her soru daha dikkatli cozulur. Parcalarin ucu birden sorulur, cevaplar belge sirasiyla
                            yazilir ve okunur. Bir parca cevaplanamazsa digerleri yine gelir; eksik sayfalar notlarda yazar.
   * Model basina bekleme : 240 saniyedir (yuksek dusunme duzeyi daha uzun surebilir).
+
+4.11 ILE GELENLER
+  * Alti model sirasi    : model sirasi 4'ten 6'ya cikti. 1-3. siralar ucretli anahtarla calisir (Gemini 4 Neon, Gemini 4 Hydrogen,
+                           Gemini 3.8 Flash); 4-6. siralar ucretsiz anahtarla calisir (Gemini 4 Hydrogen, Gemini 3.8 Flash,
+                           Gemini 3.5 Flash-Lite). Ucretli anahtar kotaya takilirsa ayni guclu modeller ucretsiz anahtarla denenir.
+  * Anahtarlar yerlesir  : kayitli anahtarlariniz ilk acilista bir kez kendiliginden yerlestirilir: 1-3. siradaki ucretli anahtar
+                           ilk uc siraya, eski 4. siradaki ucretsiz anahtar son uc siraya yazilir; modeller ve adlar yukaridaki
+                           duzene doner. Anahtar girmeniz gerekmez.
+  * Ortak anahtar alani  : Ayarlar > Gemini bolumunun basinda "Ucretli anahtar" ve "Ucretsiz anahtar" alanlari vardir. Anahtari
+                           yapistirip "Anahtarlari yerlestir" dugmesine basinca ucretli anahtar 1-3. modellere, ucretsiz anahtar
+                           4-6. modellere yazilir. Tek bir modelde baska anahtar icin o modelin kendi alanini kullanin.
+  * Not                  : ucretsiz katmanda Google gonderilen icerigi urunlerini gelistirmek icin kullanabilir; gunluk istek
+                           siniri dusuktur (bildirilen: Hydrogen ve Flash icin gunde 20 istek).
 
 4.10 ILE GELENLER
   * Modeller yenilendi   : Google, Gemini 3.7 Flash'i kaldirdi (istekleri 3.8 Flash'a yonleniyor; 2. ve 3. sira ayni modeldi) ve

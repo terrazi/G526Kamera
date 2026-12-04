@@ -145,13 +145,27 @@ async function api(path, body, raw) {
 function show(el, text) { el.style.display = text ? 'block' : 'none'; el.textContent = text || ''; }
 let S = null, built = false, lastAnswers = '';
 function buildProfiles() {
-  let h = '';
-  for (let n = 1; n <= 4; n++) h += `<div class="prof"><b>${n}. model</b>
+  let h = `<div class="prof"><b>Ortak anahtarlar</b>
+    <div class="f"><label>Ücretli anahtar (1–3. modellere yazılır)</label><input type="text" id="paidKey" placeholder="ücretli anahtarı yapıştırın"></div>
+    <div class="f"><label>Ücretsiz anahtar (4–6. modellere yazılır)</label><input type="text" id="freeKey" placeholder="ücretsiz anahtarı yapıştırın"></div>
+    <div class="row"><button id="spreadKeys">Anahtarları yerleştir</button><span class="muted" id="spreadNote"></span></div>
+    <small>İki anahtar yeter: program ücretli anahtarı ilk üç modele, ücretsiz anahtarı son üç modele kendisi yazar. Bir modelde başka anahtar kullanmak isterseniz aşağıda o modelin kendi alanına yazın.</small></div>`;
+  for (let n = 1; n <= 6; n++) h += `<div class="prof"><b>${n}. model (${n <= 3 ? 'ücretli anahtar' : 'ücretsiz anahtar'})</b>
     <div class="f"><label>Ad</label><input type="text" data-k="p${n}_name"></div>
     <div class="f"><label>Model</label><input type="text" data-k="p${n}_model"></div>
     <div class="f"><label>API anahtarı</label><input type="text" data-k="p${n}_key" placeholder="anahtarı yapıştırın"></div>
     <div class="row"><button data-test="${n}">Anahtarı dene</button><span class="muted" id="kt${n}"></span></div></div>`;
   $('profiles').innerHTML = h;
+  $('spreadKeys').onclick = async () => {
+    const paid = $('paidKey').value.trim(), free = $('freeKey').value.trim(), changes = {};
+    if (paid) for (const n of [1, 2, 3]) changes['p' + n + '_key'] = paid;
+    if (free) for (const n of [4, 5, 6]) changes['p' + n + '_key'] = free;
+    if (!paid && !free) { $('spreadNote').textContent = 'Önce en az bir anahtar yapıştırın.'; return; }
+    await api('/api/settings', changes);
+    for (const k in changes) { const el = document.querySelector('[data-k="' + k + '"]'); if (el) el.value = changes[k]; }
+    $('paidKey').value = ''; $('freeKey').value = '';
+    $('spreadNote').textContent = (paid ? 'Ücretli anahtar 1–3. modellere' : '') + (paid && free ? ', ' : '') + (free ? 'ücretsiz anahtar 4–6. modellere' : '') + ' yazıldı.';
+  };
   document.querySelectorAll('[data-test]').forEach(b => b.onclick = async () => {
     const n = b.dataset.test; $('kt' + n).textContent = 'Deneniyor…';
     const r = await api('/api/key/test', {slot: +n}); $('kt' + n).textContent = (r.ok ? '✓ ' : '✗ ') + (r.message || '');

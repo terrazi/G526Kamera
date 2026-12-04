@@ -871,7 +871,8 @@ def test_kaldirilan_modeller_kayitli_ayarlarda_bir_kez_yenilenir(tmp_path):
     with open(tmp_path / "ayarlar.json", "w", encoding="utf-8") as f:
         json.dump(old, f)
     s = S.Settings(folder)
-    assert [s["p%d_model" % n] for n in range(1, 5)] == ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    assert [s["p%d_model" % n] for n in range(1, 7)] == ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash",
+                                                         "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
     assert [s["p%d_name" % n] for n in range(1, 4)] == ["Ücretli Gemini 4 Neon", "Ücretli Gemini 4 Hydrogen", "Ücretli Gemini 3.8 Flash"]
     assert s["scan_seconds"] == 45, "öteki ayarlara dokunulmaz"
     # Kullanıcı eski modeli bilerek geri yazarsa (kayıt "yenilendi" bilgisini de yazar) bir daha değiştirilmez
@@ -886,3 +887,38 @@ def test_kaldirilan_modeller_kayitli_ayarlarda_bir_kez_yenilenir(tmp_path):
     only = {"p1_name": "Ücretli Gemini 3.8 Flash", "p1_model": "gemini-3.8-flash"}
     assert S.renew_models(only) is False and only["p1_model"] == "gemini-3.8-flash"
     assert S.renew_models(dict(S.DEFAULTS)) is False, "yeni varsayılanlarda değişecek bir şey yok"
+
+
+# ------------------------------------------------------------------ altı sıra ve anahtarların yerleşmesi (kullanıcı isteği 4.12.2026)
+def test_dort_sirali_ayarlar_alti_siraya_cevrilir_ve_anahtarlar_yerlesir(tmp_path):
+    import json
+    from sk import answers as A, settings as S
+    folder = str(tmp_path)
+    s = S.Settings(folder)
+    assert S.SLOTS == 6 and all(s["p%d_key" % n] == "" for n in range(1, 7)), "yeni kurulumda anahtar yok"
+    # Dört sıralı sürümden kalan kayıt: ücretli anahtar yalnız 1. sırada, ücretsiz anahtar 4. sırada; 5-6. sıra ve "six_slots" yok
+    s.update({"p1_key": "UCRETLI", "p4_key": "UCRETSIZ", "p4_name": "Gemini 3.5 Flash-Lite", "p4_model": "gemini-3.5-flash-lite"})
+    path = tmp_path / "ayarlar.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for k in ("six_slots", "p5_name", "p5_model", "p6_name", "p6_model"):
+        data.pop(k, None)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    again = S.Settings(folder)
+    assert [again["p%d_key" % n] for n in range(1, 7)] == ["UCRETLI"] * 3 + ["UCRETSIZ"] * 3
+    assert [p["model"] for p in A.profiles(again)] == ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash",
+                                                       "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    assert len({p["name"] for p in A.profiles(again)}) == 6, "adlar ayrıdır: aynı modelin ücretli ve ücretsiz sırası karışmaz"
+    # Bir kez yapılır ve kalıcıdır: kullanıcı sonradan bir sırayı boşaltırsa ya da modelini değiştirirse öyle kalır
+    again.update({"p6_key": "", "p1_model": "benim-modelim"})
+    third = S.Settings(folder)
+    assert third["p6_key"] == "" and third["p1_model"] == "benim-modelim" and third["p5_key"] == "UCRETSIZ"
+    # Yalnız ücretli anahtar varsa ücretsiz sıralar boş kalır
+    only = {"p2_key": " P "}
+    S.six_lineup(only)
+    assert [only["p%d_key" % n] for n in range(1, 7)] == ["P", "P", "P", "", "", ""]
+
+
+def test_sayfada_alti_model_ve_ortak_anahtar_alanlari_var():
+    from sk import page
+    text = page.PAGE if hasattr(page, "PAGE") else page.HTML
+    assert "n <= 6" in text and "paidKey" in text and "freeKey" in text and "Anahtarları yerleştir" in text

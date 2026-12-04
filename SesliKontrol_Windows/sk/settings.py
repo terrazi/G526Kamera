@@ -62,7 +62,8 @@ def unprotect(blob):
     raise OSError("Bilinmeyen gizli veri bicimi")
 
 
-SECRET_KEYS = ("camera_password", "p1_key", "p2_key", "p3_key", "p4_key")
+SLOTS = 6   # model sırası sayısı (4 idi; kullanıcı kararı 4.12.2026): 1-3 ücretli anahtar, 4-6 ücretsiz anahtar
+SECRET_KEYS = ("camera_password", "p1_key", "p2_key", "p3_key", "p4_key", "p5_key", "p6_key")
 
 # Varsayılanlar iPhone programının son sürümüyle (885ddbc) aynıdır: model sırası, kamera kimliği ve parolası, tarama süresi, kare hızı
 DEFAULTS = {
@@ -88,7 +89,11 @@ DEFAULTS = {
     "p2_name": "Ücretli Gemini 4 Hydrogen", "p2_model": "gemini-4-hydrogen", "p2_key": "",
     "p3_name": "Ücretli Gemini 3.8 Flash", "p3_model": "gemini-3.8-flash", "p3_key": "",
     "models_renewed": False,      # kayıtlı ayarlardaki kaldırılmış modeller yenileriyle bir kez değiştirildi mi (bkz. renew_models)
-    "p4_name": "Gemini 3.5 Flash-Lite", "p4_model": "gemini-3.5-flash-lite", "p4_key": "",
+    # 4-6. sıra ücretsiz anahtarla (kullanıcı kararı 4.12.2026): ücretli anahtar tıkanınca güçlü modeller ücretsiz projeden de denensin
+    "p4_name": "Ücretsiz Gemini 4 Hydrogen", "p4_model": "gemini-4-hydrogen", "p4_key": "",
+    "p5_name": "Ücretsiz Gemini 3.8 Flash", "p5_model": "gemini-3.8-flash", "p5_key": "",
+    "p6_name": "Gemini 3.5 Flash-Lite", "p6_model": "gemini-3.5-flash-lite", "p6_key": "",
+    "six_slots": False,           # dört sıralı sürümün ayarları altı sıraya bir kez çevrildi mi (bkz. six_lineup)
     "wait_limit": 240,            # bir modelin cevabı için beklenen süre (sn); dolunca sıradaki model denenir
     "thinking": "high",           # high: Gemini'den en yüksek düşünme düzeyi istenir | auto: modelin kendi varsayılanı
     "pdf_pages": 2,               # PDF dosyası bir istekte en çok bu kadar sayfa olarak gönderilir (az soru = daha dikkatli çözüm)
@@ -111,7 +116,7 @@ DEFAULTS = {
 RANGES = {"stream_quality": (1, 2), "scan_seconds": (10, 300), "scan_rate": (1, 4), "sent_per_second": (1, 2), "jpeg_quality": (0.5, 0.95),
           "wait_limit": (20, 600), "source_section": (0, 20), "pdf_pages": (1, 20), "answer_gap": (0, 10), "voice_threshold": (0.2, 0.95), "tts_rate": (-10, 10)}
 CHOICES = {"source": ("wifi", "webcam", "pdf"), "thinking": ("high", "auto"), "voice_engine": ("auto", "vosk", "windows"), "tts_engine": ("windows",)}
-NO_SPACE = ("p1_model", "p2_model", "p3_model", "p4_model", "p1_key", "p2_key", "p3_key", "p4_key")
+NO_SPACE = tuple("p%d_model" % n for n in range(1, 7)) + tuple("p%d_key" % n for n in range(1, 7))
 
 
 def _clamp(v, lo, hi):
@@ -152,12 +157,12 @@ def renew_models(values):
     def model(n):
         return str(values.get("p%d_model" % n, "")).strip().lower()
 
-    both = any(model(n) == KEPT_FLASH[1] for n in range(1, 5)) and any(model(n) == RETIRED_FLASH[1] for n in range(1, 5))
+    both = any(model(n) == KEPT_FLASH[1] for n in range(1, SLOTS + 1)) and any(model(n) == RETIRED_FLASH[1] for n in range(1, SLOTS + 1))
     plan = {RETIRED_ARGON[1]: (RETIRED_ARGON[0], 1), RETIRED_FLASH[1]: (RETIRED_FLASH[0], 3)}
     if both:
         plan[KEPT_FLASH[1]] = (KEPT_FLASH[0], 2)
     changed = False
-    for n, current in [(n, model(n)) for n in range(1, 5)]:
+    for n, current in [(n, model(n)) for n in range(1, SLOTS + 1)]:
         if current not in plan:
             continue
         old_name, slot = plan[current]
@@ -166,6 +171,18 @@ def renew_models(values):
             values["p%d_name" % n] = DEFAULTS["p%d_name" % slot]
         changed = True
     return changed
+
+
+def six_lineup(values):
+    """Dört sıralı sürümün ayarlarını altı sıralı varsayılan düzene çevirir (kullanıcı isteği 4.12.2026: "6 sıralı olsun; ücretli anahtar
+    ücretlilere, ücretsiz anahtar ücretsizlere yerleşsin"). Modeller ve adlar varsayılana döner; kayıtlı ücretli anahtar (1-3. sıranın ilk dolu
+    anahtarı) 1-3. sıraya, ücretsiz anahtar (eski 4. sıranın anahtarı) 4-6. sıraya yazılır. Biri yoksa onun sıraları boş kalır."""
+    paid = next((str(values.get("p%d_key" % n, "")).strip() for n in (1, 2, 3) if str(values.get("p%d_key" % n, "")).strip()), "")
+    free = str(values.get("p4_key", "")).strip()
+    for n in range(1, SLOTS + 1):
+        values["p%d_name" % n] = DEFAULTS["p%d_name" % n]
+        values["p%d_model" % n] = DEFAULTS["p%d_model" % n]
+        values["p%d_key" % n] = paid if n <= 3 else free
 
 
 class Settings:
@@ -177,6 +194,13 @@ class Settings:
         self._secret_path = os.path.join(self.dir, "gizli.bin")
         self._load()
         self._values["models_renewed"] = True   # yenileme _load içinde bir kez yapıldı (sonraki kayıtla dosyaya yazılır)
+        if not self._values.get("six_slots"):
+            had_file = os.path.exists(self._path)
+            if had_file:
+                six_lineup(self._values)
+            self._values["six_slots"] = True
+            if had_file:
+                self._save()   # anahtarlar yeni sıralarına kalıcı olarak yazılır
 
     def _load(self):
         try:

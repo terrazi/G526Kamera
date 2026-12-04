@@ -376,7 +376,7 @@ def file_line(row):
 def profiles(settings):
     """Kullanılabilir (anahtarı ve modeli dolu) profiller, yuva sırasıyla."""
     out = []
-    for n in (1, 2, 3, 4):
+    for n in range(1, 7):
         key, model = settings["p%d_key" % n].strip(), settings["p%d_model" % n].strip()
         if key and model:
             out.append({"slot": n, "name": settings["p%d_name" % n].strip() or model, "model": model, "key": key})
