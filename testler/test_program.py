@@ -602,7 +602,13 @@ def test_pdf_ile_soru_gonderilir_cevaplar_kaydedilir_ve_okunur(fake, settings, h
     speaker.said.clear()
     assert flow.repeat()[0]
     flow.wait(20)
-    assert speaker.said == ["Soru 1, Adana, Bir", "Soru 2, Denizli, İki", "Soru 3, Erzurum, Üç", "Soru 4, Bursa, Dört"]
+    # Tekrarda (kullanıcı kararı 5.12.2026) yalnız soru numarası ve şehir kodlu şık okunur; doğru cevabın metni okunmaz, ara 1 saniyedir
+    assert speaker.said == ["Soru 1, Adana.", "Soru 2, Denizli.", "Soru 3, Erzurum.", "Soru 4, Bursa."]
+    from sk import flow as FL
+    assert FL.REPEAT_GAP == 1.0
+    assert FL.short_text({"number": 7, "other": 2, "option": "Adana", "spoken": "Soru 7, Adana, Uzun metin"}) == "Başka bölüm 2, soru 7, Adana."
+    assert FL.short_text({"number": 9, "other": 0, "option": "", "spoken": "Soru 9, çözülemeyen cevap"}) == "Soru 9, çözülemeyen cevap", \
+        "şıkkı çözülememiş cevap atlanmaz: kayıtlı cümlesi okunur"
     assert flow.clear()[0] and flow.state()["answers"] == [] and flow.state()["expected"] == 1
 
 

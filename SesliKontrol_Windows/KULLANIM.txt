@@ -1,4 +1,4 @@
-SESLI KONTROL - WINDOWS SURUMU 4.11
+SESLI KONTROL - WINDOWS SURUMU 4.12
 ==================================
 iPhone programinin son surumunun (885ddbc) Windows karsiligidir: ayni tarama duzeni, ayni Gemini talimati, ayni cevap
 bicimi (Soru N, sik sozcugu, cevap metni), ayni model sirasi ve "kaynaklara gore cevaplama".
@@ -41,6 +41,12 @@ DAHA DOGRU COZUM ICIN (4.1 ile geldi, Ayarlar > Gemini)
                            olunca her soru daha dikkatli cozulur. Parcalarin ucu birden sorulur, cevaplar belge sirasiyla
                            yazilir ve okunur. Bir parca cevaplanamazsa digerleri yine gelir; eksik sayfalar notlarda yazar.
   * Model basina bekleme : 240 saniyedir (yuksek dusunme duzeyi daha uzun surebilir).
+
+4.12 ILE GELENLER
+  * Kisa tekrar          : "Cevaplari yeniden oku" artik her cevap icin yalniz soru numarasini ve sehir adiyla sikki okur
+                           (ornek: "Soru 5, Bursa."); dogru cevabin metni okunmaz. Cevaplar arasinda 1 saniye beklenir.
+                           Yeni gelen cevaplar eskisi gibi tam okunur (numara, sik, metin) ve Ayarlar'daki "Cevaplar arasi
+                           bekleme" suresi onlar icin gecerlidir. Kulakligin sarji daha az harcanir.
 
 4.11 ILE GELENLER
   * Alti model sirasi    : model sirasi 4'ten 6'ya cikti. 1-3. siralar ucretli anahtarla calisir (Gemini 4 Neon, Gemini 4 Hydrogen,

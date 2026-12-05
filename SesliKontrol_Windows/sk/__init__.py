@@ -1,2 +1,2 @@
 """Sesli Kontrol - Windows surumu (iPhone surumu 885ddbc temel alinmistir)."""
-VERSION = "4.11"
+VERSION = "4.12"

@@ -17,6 +17,17 @@ SCAN_GRACE = 6.0        # tarama süresi dolduktan sonra son kare için beklenen
 STALL_SECONDS = 8.0     # tarama sırasında bu kadar süre kare gelmezse kamera kopmuş sayılır
 CUES = (30, 10)         # kalan süre bu saniyelere inince söylenir
 MAX_REJECTED = 2        # art arda en çok bu kadar tarama "gönderilmeyecek kadar kötü" diye geri çevrilir; sonraki yine kötüyse de gönderilir
+REPEAT_GAP = 1.0   # tekrarda cevaplar arasındaki bekleme (sn); kullanıcı kararı 5.12.2026: "bekleme süresi sadece 1 saniye olsun"
+
+
+def short_text(row):
+    """Tekrarda okunan kısa cümle: "Soru 5, Bursa." (başka bölüm kaydında "Başka bölüm 2, soru 7, Adana."). Şıkkı çözülememiş cevapta
+    kısaltılacak bir şey yoktur: kayıtlı cümle okunur."""
+    option = (row.get("option") or "").strip()
+    if not option:
+        return row["spoken"]
+    other = row.get("other") or 0
+    return ("Başka bölüm %d, soru %d, %s." % (other, row["number"], option)) if other else "Soru %d, %s." % (row["number"], option)
 REJECTED_TEXT = "Tarama gönderilmedi: karelerin neredeyse hiçbirinde net görüntü yok. Kamerayı sayfaya doğrultup yeniden tarayın."
 FORCED_TEXT = "Tarama yine kötü görünüyor; bu kez gönderiliyor."
 PDF_PARALLEL = 3        # PDF parçalarından aynı anda en çok bu kadarı sorulur (parçalı gönderimin bekleme süresini kısaltır)
@@ -154,12 +165,13 @@ class Flow:
         return True
 
     def repeat(self):
-        """Bütün cevapları baştan okur."""
+        """Bütün cevapları baştan okur. Tekrarda (kullanıcı kararı 5.12.2026) yalnız soru numarası ve şehir kodlu şık okunur, doğru cevabın metni
+        okunmaz; cevaplar arasında REPEAT_GAP saniye beklenir (seri okuma)."""
         with self._lock:
             rows = self._rows()
         if not rows:
             return False, "Okunacak cevap yok."
-        return self._begin(self._read, rows, False)
+        return self._begin(self._read, rows, False, True)
 
     def clear(self):
         """Yeni test: cevaplar silinir, soru sayacı 1'e döner (dosyalar yerinde kalır)."""
@@ -378,13 +390,13 @@ class Flow:
         except OSError as e:
             log("[akis] cevaplar dosyaya yazilamadi: %s" % e)
 
-    def _read(self, rows, announce_next):
+    def _read(self, rows, announce_next, short=False):
         self._set("reading", "%d cevap okunuyor." % len(rows))
-        gap = float(self.s["answer_gap"])
+        gap = REPEAT_GAP if short else float(self.s["answer_gap"])
         for i, row in enumerate(rows):
             if self._cancel.is_set():
                 break
-            self._say(row["spoken"])
+            self._say(short_text(row) if short else row["spoken"])
             if i + 1 < len(rows) and gap > 0 and not self._cancel.is_set() and self.s["read_answers"]:
                 self._cancel.wait(gap)
         if announce_next and not self._cancel.is_set():
