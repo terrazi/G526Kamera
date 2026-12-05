@@ -203,6 +203,53 @@ final class AutoMissingFlowTests: XCTestCase {
         XCTAssertFalse(h.settings.finishedExamFolder.isEmpty, "Son bölüm de bitti: sınav tamamlandı")
     }
 
+    /// Kullanıcı kararı 2026-12-05: sınav sonundaki tekrarda yalnız soru numarası ve şehir kodlu şık okunur (doğru cevabın metni okunmaz),
+    /// cevaplar arasında 1 saniye beklenir
+    func testTheFinalReadingSaysOnlyTheNumberAndTheCityAndWaitsOneSecond() async {
+        let h = harness(scans: 1, pageReplies: [[1, 2]], count: 2)
+        h.speaker.prepares = true
+        _ = await h.startListening()
+        let ready = await waitUntil(45) { self.waiting(h) }
+        XCTAssertTrue(ready, "Program soruyu beklemeye geçmedi: \(h.speaker.spoken)")
+        h.camera.sights = [sight([1])]
+        h.scheduler.advance(by: AutoStart.tick + 0.1)
+        let reading = await waitUntil(45) { h.vm.reviewing && h.player.played.count == 1 }
+        XCTAssertTrue(reading, "Cevaplar okunmaya başlamadı: \(h.speaker.spoken)")
+        let options = h.vm.answers.sorted { $0.number < $1.number }.map { $0.option }
+        XCTAssertEqual(options.count, 2)
+        XCTAssertFalse(options.contains(""), "Sınama cevaplarının şıkkı olmalı: \(h.vm.answers)")
+        XCTAssertEqual(h.speaker.prepared.map { $0.text }, [Say.reviewShort(number: 1, option: options[0]), Say.reviewShort(number: 2, option: options[1])],
+                       "Yalnız numara ve şık hazırlanır; doğru cevabın metni yok")
+        XCTAssertTrue(h.player.played[0].path.contains("kisa-tekrar-"), "Kayıtlı uzun dosya değil, kısa dosya çalınır: \(h.player.played)")
+        XCTAssertEqual(h.player.played[0].deletingPathExtension().lastPathComponent, "soru_1")
+        // İlk cevap bitti: 1 saniye sonra ikincisi başlar (eskiden 2 sn)
+        h.player.finish()
+        h.scheduler.advance(by: 0.9)
+        await settle()
+        XCTAssertEqual(h.player.played.count, 1, "Bir saniye dolmadan sıradaki cevap başlamaz")
+        h.scheduler.advance(by: 0.2)
+        let second = await waitUntil(10) { h.player.played.count == 2 }
+        XCTAssertTrue(second, "Bir saniye sonra sıradaki cevap başlamadı")
+        XCTAssertEqual(h.player.played[1].deletingPathExtension().lastPathComponent, "soru_2")
+        h.player.finish()
+        let ended = await waitUntil(45) { h.vm.phase == .finished }
+        XCTAssertTrue(ended, "\(h.speaker.spoken)")
+    }
+
+    /// Kısa ses üretilemezse cevap atlanmaz: kayıtlı uzun dosya çalınır
+    func testWithoutAShortVoiceTheSavedAnswerFileIsPlayed() async {
+        let h = harness(scans: 1, pageReplies: [[1, 2]], count: 2)
+        _ = await h.startListening()
+        let ready = await waitUntil(45) { self.waiting(h) }
+        XCTAssertTrue(ready)
+        h.camera.sights = [sight([1])]
+        h.scheduler.advance(by: AutoStart.tick + 0.1)
+        let reading = await waitUntil(45) { h.vm.reviewing && h.player.played.count == 1 }
+        XCTAssertTrue(reading, "\(h.speaker.spoken)")
+        XCTAssertFalse(h.player.played[0].path.contains("kisa-tekrar-"))
+        XCTAssertTrue(h.speaker.prepared.isEmpty)
+    }
+
     func testWithoutSectionsTheCountInTheVideoSettingsIsUsed() async {
         let h = harness(scans: 1, pageReplies: [[1, 2]], count: 2)
         _ = await h.startListening()

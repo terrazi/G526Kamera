@@ -170,6 +170,18 @@ final class FakeSpeaker: AnswerSpeaking {
         return url
     }
 
+    /// Çalınmadan hazırlanan kısa tekrar dosyaları (`prepares` açıkken üretilir; kapalıyken nil: kayıtlı uzun dosya çalınır)
+    var prepares = false
+    private(set) var prepared: [Call] = []
+
+    func prepare(_ text: String, at fileBase: URL) async -> URL? {
+        guard prepares else { return nil }
+        prepared.append(Call(text: text, saveAs: fileBase))
+        let url = fileBase.appendingPathExtension("m4a")
+        try? Data([0]).write(to: url)
+        return url
+    }
+
     func stop() {
         stopCalls += 1
         release()

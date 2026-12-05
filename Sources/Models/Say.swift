@@ -68,6 +68,11 @@ enum Say {
         return "\(count) cevaptan \(max(count - failed, 0)) tanesi okundu, \(failed) cevap dosyası çalınamadı. Başka cevap yok."
     }
     static let reviewStopped = "Cevaplar okunamadı."
+    /// Tekrarda okunan kısa cümle (kullanıcı kararı 2026-12-05: "tekrar ederken yalnız soru numarası ve şehir adıyla şık okunsun, doğru cevabın metni
+    /// okunmasın"). `other` > 0: aynı numaralı başka bölüm kaydı
+    static func reviewShort(number: Int, option: String, other: Int = 0) -> String {
+        return (other > 0 ? "Başka bölüm \(other), soru \(number), " : "Soru \(number), ") + option + "."
+    }
     /// Rapordan hemen sonra: üç seçenek, birbirine benzemeyen üç sözcükle
     static let reviewMenu = "Ne yapmak istersiniz? Teste kaldığınız yerden devam etmek için Devam, cevapları yeniden dinlemek için Tekrar, testi tamamlamak için Bitir deyin."
     static let reviewMenuAgain = "Cevap alamadım, ikinci defa soruyorum. Devam, Tekrar ya da Bitir deyin."

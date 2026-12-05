@@ -17,6 +17,13 @@ protocol AnswerSpeaking: AnyObject {
     @discardableResult func speak(_ text: String, saveAs fileBase: URL?) async throws -> URL?
     /// Anında susturur; çalan ve bekleyen her şey iptal olur
     func stop()
+    /// Metni ÇALMADAN ses dosyasına çevirir (`fileBase`: uzantısız yol); yazılan dosya, olmazsa nil. Sınav sonundaki kısa tekrarın dosyaları
+    /// böyle hazırlanır (bkz. `SessionViewModel.shortReviewFiles`); telefonun sesiyle, internetsiz
+    func prepare(_ text: String, at fileBase: URL) async -> URL?
+}
+
+extension AnswerSpeaking {
+    func prepare(_ text: String, at fileBase: URL) async -> URL? { return nil }
 }
 
 // MARK: - Dosyaya sentez
@@ -367,5 +374,13 @@ final class HeadphoneSpeaker: AnswerSpeaking {
         player.stop()
         live.stop()
         active.forEach { $0.cancel() }
+    }
+
+    /// Kısa anonsların motoruyla (telefonun sesi) dosya üretir; hiçbir şey çalmaz ve süren konuşmaya dokunmaz
+    func prepare(_ text: String, at fileBase: URL) async -> URL? {
+        for engine in engines(false) {
+            if let url = try? await engine.synthesize(text, to: fileBase) { return url }
+        }
+        return nil
     }
 }

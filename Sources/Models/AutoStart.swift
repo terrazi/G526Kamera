@@ -36,7 +36,7 @@ enum AutoStart {
     static let missingWindow: TimeInterval = 120
     /// Sınavın soru sayısı (0: belirtilmedi) ve sınav sonunda cevaplar baştan okunurken iki cevap arasındaki boşluk (sn)
     static let questionCountRange = 0...300
-    static let finalGap: Double = 2
+    static let finalGap: Double = 1
 
     /// Art arda bu kadar taramada soru bulunamazsa sınav kendiliğinden kapanır (kullanıcı kararı 2026-11-19: program sesli komut istemez; boş taramalar
     /// da sonsuza dek sürmez). Soru sayısı girilmemişse 10, girilmişse 20 tarama. Kapanan sınav bir sonraki "Başlat"ta kaldığı yerden sürer.

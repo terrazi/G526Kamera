@@ -132,12 +132,50 @@ extension SessionViewModel {
         guard await speakNotice(sectionEnding ? Say.reviewStartSection(files.count) : Say.reviewStart(files.count, ending: origin == .endRequest)) else { return }
         guard phase == .speaking, !Task.isCancelled else { return }
         clearWarning("tekrar")
+        // Kısa tekrar (kullanıcı kararı 2026-12-05): yalnız soru numarası ve şehir kodlu şık okunur; doğru cevabın metni okunmaz
+        statusNote = "Cevaplar hazırlanıyor"
+        watchedTicks = 0
+        let playing = await shortReviewFiles(for: files)
+        guard phase == .speaking, !Task.isCancelled else { return }
         reviewing = true
         watchedTicks = 0
         statusNote = "Cevap 1/\(files.count) okunuyor"
         tlog("[tekrar] \(files.count) cevap okunuyor (test sürüyor)")
-        // Soru sayısına ulaşılıp sınav kendiliğinden kapanırken iki cevap arasında 2 sn boşluk verilir (kullanıcı kararı 2026-11-19)
-        replay.start(files: files, gap: auto.finishing ? AutoStart.finalGap : settings.replayGap)
+        // Soru sayısına ulaşılıp sınav kendiliğinden kapanırken iki cevap arasında 1 sn boşluk verilir (kullanıcı kararı 2026-12-05; 2 sn idi)
+        replay.start(files: playing, gap: auto.finishing ? AutoStart.finalGap : settings.replayGap)
+    }
+
+    /// Tekrarın kısa ses dosyaları: her cevap için "Soru 5, Bursa." (bkz. `Say.reviewShort`) çalınmadan geçici klasöre yazılır. Kaydı ya da şıkkı
+    /// bulunamayan, ya da sesi üretilemeyen cevap için kayıtlı uzun dosya çalınır (cevap atlanmaz). Kayıtlı cevap dosyalarına dokunulmaz.
+    func shortReviewFiles(for files: [URL]) async -> [URL] {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kisa-tekrar-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var result: [URL] = []
+        var short = 0
+        for file in files {
+            guard !Task.isCancelled, phase == .speaking else { return files }
+            guard let key = AnswerLibrary.fileKey(fromFileName: file.lastPathComponent),
+                  let record = reviewRecord(number: key.number, other: key.other), !record.option.trimmed.isEmpty else {
+                result.append(file)
+                continue
+            }
+            let text = Say.reviewShort(number: key.number, option: record.option.trimmed, other: key.other)
+            let base = folder.appendingPathComponent(file.deletingPathExtension().lastPathComponent)
+            if let made = await deps.speaker.prepare(text, at: base) {
+                result.append(made)
+                short += 1
+            } else {
+                result.append(file)
+            }
+        }
+        tlog("[tekrar] kısa okuma: \(short) cevap yalnız numara ve şıkla okunacak" + (short < files.count ? ", \(files.count - short) cevap kayıtlı uzun sesiyle" : ""))
+        return result
+    }
+
+    /// Cevap dosyasının kaydı: bölümün kendi cevabı (`other` 0) ya da aynı numaralı başka bölüm kaydı
+    func reviewRecord(number: Int, other: Int) -> AnswerRecord? {
+        if other == 0 { return answers.first(where: { $0.number == number && $0.other == 0 }) }
+        return others.first(where: { $0.number == number && $0.other == other })
     }
 
     /// Okuma yarıda bırakılır (kesinti, iptal, oturum sonu): çalan dosya susar, bitiş bildirimleri yok sayılır

@@ -215,7 +215,9 @@ final class AutoStartPlanTests: XCTestCase {
         XCTAssertEqual(AutoStart.accepted([5, 6, 9], ask: 9, answered: Set(1...8)), 9)
         XCTAssertNil(AutoStart.accepted([5, 6], ask: 9, answered: Set(1...8)), "Cevaplanmış eski sayfa yeniden taranmaz")
         XCTAssertEqual(AutoStart.accepted([10, 11], ask: 9, answered: Set(1...8)), 10, "İstenen numaranın ilerisindeki cevapsız soru da başlatır")
-        XCTAssertEqual(AutoStart.finalGap, 2, "Sınav sonunda cevaplar arasında 2 sn boşluk")
+        XCTAssertEqual(AutoStart.finalGap, 1, "Sınav sonunda cevaplar arasında 1 sn boşluk (kullanıcı kararı 2026-12-05; 2 sn idi)")
+        XCTAssertEqual(Say.reviewShort(number: 5, option: "Bursa"), "Soru 5, Bursa.", "Tekrarda yalnız numara ve şehir kodlu şık")
+        XCTAssertEqual(Say.reviewShort(number: 7, option: "Adana", other: 2), "Başka bölüm 2, soru 7, Adana.")
     }
 
     func testTheSettingsStartOnAndPersist() {
