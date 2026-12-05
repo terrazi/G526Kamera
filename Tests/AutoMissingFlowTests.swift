@@ -66,15 +66,24 @@ final class AutoMissingFlowTests: XCTestCase {
     }
 
     /// Okunmakta olan cevapların hepsi çalınır
-    /// Kullanıcı kararı 2026-12-05 ("cevap tekrarını kaldıracağız": kulaklığın şarjı bölümlerin hepsine yetmiyordu): sona gelinince cevaplar baştan
-    /// OKUNMAZ; bölüm / sınav okuma beklenmeden kapanır. `files`: o ana kadarki cevap sayısı (eskiden bu kadar dosya okunurdu)
+    /// Sınavın tamamı bitince cevaplar baştan okunur (kullanıcı kararı 2026-12-05: "sınavın tamamı bitince okuyabilir")
     private func finishReading(_ h: SessionHarness, files: Int) async {
+        let reading = await waitUntil(45) { h.vm.reviewing }
+        XCTAssertTrue(reading, "Cevaplar okunmaya başlamadı: \(h.speaker.spoken)")
+        for index in 0..<files {
+            h.player.finish()
+            if index < files - 1 { h.scheduler.advance(by: 3.1) }
+        }
+    }
+
+    /// Kullanıcı kararı 2026-12-05 ("bölüm sonunda okumasın": kulaklığın şarjı bölümlerin hepsine yetmiyordu): sırada bölüm varken bölümün cevapları
+    /// baştan OKUNMAZ; okuma beklenmeden sonraki bölüme geçilir. `files`: bölümün cevap sayısı (eskiden bu kadar dosya okunurdu)
+    private func sectionEndsWithoutReading(_ h: SessionHarness, files: Int) async {
         let section = h.vm.sectionIndex
-        let closed = await waitUntil(45) { h.vm.phase == .finished || h.vm.sectionIndex != section }
-        XCTAssertTrue(closed, "Bölüm / sınav kapanmadı: \(h.speaker.spoken)")
-        XCTAssertFalse(h.vm.reviewing, "Sonda cevaplar baştan okunmaz")
+        let moved = await waitUntil(45) { h.vm.sectionIndex != section }
+        XCTAssertTrue(moved, "Sonraki bölüme geçilmedi: \(h.speaker.spoken)")
+        XCTAssertFalse(h.vm.reviewing, "Bölüm sonunda cevaplar baştan okunmaz")
         XCTAssertTrue(h.player.played.isEmpty, "Hiçbir cevap dosyası yeniden çalınmaz: \(h.player.played)")
-        XCTAssertFalse(h.speaker.spoken.contains(Say.reviewStart(files, ending: true)), "\(h.speaker.spoken)")
         XCTAssertFalse(h.speaker.spoken.contains(Say.reviewStartSection(files)), "\(h.speaker.spoken)")
         XCTAssertFalse(h.speaker.spoken.contains { $0.contains(Say.reviewReport(count: files, failed: 0)) }, "\(h.speaker.spoken)")
     }
@@ -144,7 +153,7 @@ final class AutoMissingFlowTests: XCTestCase {
         h.scheduler.advance(by: AutoStart.tick + 0.1)
         let second = await waitUntil(10) { h.camera.seriesCalls.count == 2 }
         XCTAssertTrue(second, "Eksik soru gösterilince tarama başlamadı: \(h.speaker.spoken)")
-        // Eksik kalmadı: süre beklenmez, sınav kapanır (cevaplar baştan okunmaz)
+        // Eksik kalmadı: süre beklenmez, cevaplar baştan okunur ve sınav kapanır
         await finishReading(h, files: 4)
         XCTAssertTrue(h.speaker.spoken.contains(Say.autoCompleted([3], remaining: [])), "\(h.speaker.spoken)")
         XCTAssertFalse(h.speaker.spoken.contains(Say.autoWindowOver(section: false)))
@@ -169,7 +178,7 @@ final class AutoMissingFlowTests: XCTestCase {
         let started = await waitUntil(10) { h.camera.seriesCalls.count == 1 }
         XCTAssertTrue(started, "\(h.speaker.spoken)")
         // 1. bölümün iki sorusu cevaplandı: cevaplar baştan okunmaz, sormadan 2. bölüme geçilir
-        await finishReading(h, files: 2)
+        await sectionEndsWithoutReading(h, files: 2)
         let next = await waitUntil(45) { h.vm.sectionIndex == 2 && self.waiting(h) && h.camera.holding }
         XCTAssertTrue(next, "2. bölüm başlamadı: \(h.speaker.spoken)")
         let moved = Say.sectionCompleted(1, answers: 2, missing: []) + " " + Say.sectionStart(2, questions: 2)
@@ -182,7 +191,7 @@ final class AutoMissingFlowTests: XCTestCase {
         XCTAssertTrue(h.settings.finishedExamFolder.isEmpty, "Sınav sürüyor: tamamlandı diye işaretlenmez")
         XCTAssertNotEqual(h.vm.phase, .finished)
 
-        // 2. bölüm sonuncu: tamamlanınca sınav kapanır
+        // 2. bölüm sonuncu: sınavın tamamı bitti, cevaplar okunur ve sınav kapanır
         h.camera.sights = [sight([1])]
         h.scheduler.advance(by: AutoStart.tick + 0.1)
         let second = await waitUntil(10) { h.camera.seriesCalls.count == 2 }
