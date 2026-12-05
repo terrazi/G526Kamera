@@ -236,6 +236,27 @@ final class AutoMissingFlowTests: XCTestCase {
         XCTAssertTrue(ended, "\(h.speaker.spoken)")
     }
 
+    /// Kullanıcı kararı 2026-12-05: sınav sonundaki okuma Ayarlar'daki "Testi bitirince cevapları oku" işaretine bağlıdır; kapalıyken okunmadan kapanır
+    func testWithTheReadingSettingOffTheExamClosesWithoutReadingTheAnswers() async {
+        let h = harness(scans: 1, pageReplies: [[1, 2]], count: 2)
+        h.settings.readAnswersAtEnd = false
+        h.speaker.prepares = true
+        _ = await h.startListening()
+        let ready = await waitUntil(45) { self.waiting(h) }
+        XCTAssertTrue(ready, "Program soruyu beklemeye geçmedi: \(h.speaker.spoken)")
+        h.camera.sights = [sight([1])]
+        h.scheduler.advance(by: AutoStart.tick + 0.1)
+        let ended = await waitUntil(45) { h.vm.phase == .finished }
+        XCTAssertTrue(ended, "Sınav kapanmadı: \(h.speaker.spoken)")
+        XCTAssertFalse(h.vm.reviewing)
+        XCTAssertTrue(h.player.played.isEmpty, "Hiçbir cevap dosyası çalınmaz: \(h.player.played)")
+        XCTAssertTrue(h.speaker.prepared.isEmpty, "Kısa tekrar dosyası hazırlanmaz")
+        XCTAssertFalse(h.speaker.spoken.contains(Say.reviewStart(2, ending: true)), "\(h.speaker.spoken)")
+        XCTAssertEqual(h.vm.answers.count, 2)
+        XCTAssertTrue(h.speaker.spoken.contains { $0.hasSuffix(Say.testCompleted(2)) }, "\(h.speaker.spoken)")
+        XCTAssertEqual(h.camera.seriesCalls.count, 1)
+    }
+
     /// Kısa ses üretilemezse cevap atlanmaz: kayıtlı uzun dosya çalınır
     func testWithoutAShortVoiceTheSavedAnswerFileIsPlayed() async {
         let h = harness(scans: 1, pageReplies: [[1, 2]], count: 2)

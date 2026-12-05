@@ -91,7 +91,8 @@ extension SessionViewModel {
         let what = advance ? "bölüm tamamlanıyor" : "sınav kapanıyor"
         let missingNote = missing.isEmpty ? "" : "; eksik: " + Say.compactList(missing)
         tlog("[otomatik] \(what) (soru sayısı \(autoQuestionTotal), cevaplanan \(answeredNumbers.count)\(missingNote)): "
-             + (advance ? "bölüm sonunda cevaplar baştan okunmaz" : "cevaplar baştan okunacak"))
+             + (advance ? "bölüm sonunda cevaplar baştan okunmaz"
+                        : settings.readAnswersAtEnd ? "cevaplar baştan okunacak" : "cevaplar okunmadan kapanıyor (ayar kapalı)"))
         // Sona gelindiyse sınav TAMAMLANDI: bir sonraki "Başlat" yeni sınav açar. Boş taramalar yüzünden kapandıysa yarıda kalmıştır:
         // bir sonraki "Başlat" kaldığı yerden sürer. Sırada bölüm varsa sınav sürüyor: tamamlandı diye işaretlenmez
         if reachedEnd, !advance, let name = locationName {
@@ -102,9 +103,19 @@ extension SessionViewModel {
         endScope = advance ? .section : .test
         auto.advancing = advance
         guard advance else {
-            // Sınavın tamamı bitti: cevaplar eskisi gibi baştan okunur ve sınav kapanır (kullanıcı kararı 2026-12-05: "sınavın tamamı bitince okuyabilir")
-            auto.finishing = true
-            await beginReview(origin: .endRequest, returnTo: .question)
+            // Sınavın tamamı bitti: cevaplar baştan okunur ve sınav kapanır (kullanıcı kararı 2026-12-05: "sınavın tamamı bitince okuyabilir").
+            // Okuma Ayarlar'daki "Testi bitirince cevapları oku" işaretine bağlıdır (kullanıcı kararı 2026-12-05): işaret kapalıysa hiçbir cevap
+            // okunmadan sınav kapanır (kulaklığın şarjı azken okuma Ayarlar'dan tamamen kapatılabilsin)
+            if settings.readAnswersAtEnd {
+                auto.finishing = true
+                await beginReview(origin: .endRequest, returnTo: .question)
+            } else {
+                auto.finishing = false
+                reviewOrigin = .endRequest
+                reviewReturn = .question
+                listenMode = .reviewMenu
+                await finishEnding()
+            }
             return
         }
         // Kullanıcı kararı 2026-12-05 ("bölüm sonunda okumasın"; 2026-11-26 kararının yerine): sırada bölüm varken bölümün cevapları baştan OKUNMAZ.
