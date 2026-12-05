@@ -79,6 +79,7 @@ extension SessionViewModel {
 
     // MARK: Duyuru ve bekleme
 
+    /// [2026-12-05'ten beri sonda cevaplar baştan okunmaz; aşağıdaki "okunur" sözleri eski düzeni anlatır, kapanış aynıdır]
     /// Ayarlardaki soru sayısına ulaşıldı (kullanıcı kararı 2026-11-19): yeni tarama istenmez. Bütün cevaplar baştan, sırayla, aralarında 2 sn boşlukla
     /// okunur (her cevap: soru numarası, şehir kodlu şık, doğru cevabın metni) ve sınav kapanır; "Devam, Tekrar ya da Bitir" sorulmaz.
     /// `reachedEnd`: sona gelindi (bütün sorular cevaplandı ya da eksikler için verilen süre doldu); false: boş taramalar yüzünden kapanıyor.
@@ -89,7 +90,7 @@ extension SessionViewModel {
         let missing = reachedEnd ? autoMissingList(closing: true) : []
         let what = advance ? "bölüm tamamlanıyor" : "sınav kapanıyor"
         let missingNote = missing.isEmpty ? "" : "; eksik: " + Say.compactList(missing)
-        tlog("[otomatik] \(what) (soru sayısı \(autoQuestionTotal), cevaplanan \(answeredNumbers.count)\(missingNote)): cevaplar baştan okunacak")
+        tlog("[otomatik] \(what) (soru sayısı \(autoQuestionTotal), cevaplanan \(answeredNumbers.count)\(missingNote)): cevaplar baştan okunmaz")
         // Sona gelindiyse sınav TAMAMLANDI: bir sonraki "Başlat" yeni sınav açar. Boş taramalar yüzünden kapandıysa yarıda kalmıştır:
         // bir sonraki "Başlat" kaldığı yerden sürer. Sırada bölüm varsa sınav sürüyor: tamamlandı diye işaretlenmez
         if reachedEnd, !advance, let name = locationName {
@@ -98,9 +99,15 @@ extension SessionViewModel {
         disarmAutoGate()
         auto.closingUntil = nil
         endScope = advance ? .section : .test
-        auto.finishing = true
         auto.advancing = advance
-        await beginReview(origin: .endRequest, returnTo: .question)
+        // Kullanıcı kararı 2026-12-05 ("cevap tekrarını kaldıracağız"; 2026-11-19 kararının yerine): sonda cevaplar baştan OKUNMAZ. Bütün cevapları
+        // bir daha okumak Bluetooth kulaklığın şarjını bitiriyordu ve bölümlerin hepsi yapılamıyordu. Her cevap geldiğinde bir kez okunmuştur;
+        // burada yalnız kısa durum cümlesi söylenir (kaç cevap, eksikler) ve bölüm / sınav kapanır. Elle "Cevapları Tekrarla" yerinde durur.
+        auto.finishing = false
+        reviewOrigin = .endRequest
+        reviewReturn = .question
+        listenMode = .reviewMenu
+        await finishEnding()
     }
 
     /// Yeni cevap geldiyse boş ve verimsiz tarama sayımları sıfırlanır (cevap sayısı değişmediyse dokunulmaz: aynı sorular yeniden cevaplanmış olabilir)
