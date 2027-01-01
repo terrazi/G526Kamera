@@ -223,7 +223,8 @@ final class ScreenshotTests: XCTestCase {
                               model: SettingsViewModel(settings: settings, shortcuts: FakeShortcuts()),
                               controller: CameraCaptureController(settings: cameraSettings),
                               tester: CameraTester(camera: FakeCamera(), shortcuts: FakeShortcuts(), health: FakeHealth(), settings: settings,
-                                                   cameraSettings: cameraSettings, sessionActive: { false }, sleep: { _ in }))
+                                                   cameraSettings: cameraSettings, sessionActive: { false }, sleep: { _ in }),
+                              explainer: idle.explainer)
         func settingsView(open: String? = nil) -> some View {
             return SettingsView(initiallyOpen: open)
                 .environmentObject(idle.h.vm)
@@ -240,6 +241,7 @@ final class ScreenshotTests: XCTestCase {
         await render(settingsView(open: "kamera"), "07c-ayarlar-kamera-acik", height: 1800)
         await render(settingsView(open: "konumlandirma"), "07d-ayarlar-konumlandirma-acik", height: 2400)
         await render(settingsView(open: "kestirmeler"), "07e-ayarlar-kestirmeler-acik", height: 2000)
+        await render(settingsView(open: "aciklama"), "07f-ayarlar-genis-aciklama-acik", height: 1400)
 
         let written = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         try? diagnostics.joined(separator: "\n").write(to: dir.appendingPathComponent("tani.txt"), atomically: true, encoding: .utf8)
