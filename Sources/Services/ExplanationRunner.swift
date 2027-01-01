@@ -454,9 +454,11 @@ final class ExplanationRunner: ObservableObject {
         await read(text, times: settings.explanationRepeats)
     }
 
-    /// Açıklama `times` kez, paragraf paragraf okunur. Kulaklık yoksa okunmaz (telefondan ses verilmez): metin ekranda ve dosyadadır.
+    /// Açıklama `times` kez, paragraf paragraf okunur; Ayarlar'da cümleler arası bekleme seçildiyse cümle cümle okunur ve her cümleden sonra
+    /// o kadar beklenir. Kulaklık yoksa okunmaz (telefondan ses verilmez): metin ekranda ve dosyadadır.
     private func read(_ text: String, times: Int) async {
-        let parts = ExplanationText.chunks(text)
+        let pause = settings.sentencePause
+        let parts = pause > 0 ? ExplanationText.sentenceParts(text) : ExplanationText.chunks(text)
         guard !parts.isEmpty else { return }
         stage = .reading
         let rounds = max(1, times)
@@ -468,11 +470,22 @@ final class ExplanationRunner: ObservableObject {
                 guard !stopped else { return }
                 progress = rounds > 1 ? "\(round). okuma: \(index + 1)/\(parts.count)" : "Okunuyor: \(index + 1)/\(parts.count)"
                 guard await speak(part, answer: true) else { return }
+                if pause > 0, index < parts.count - 1 { await wait(pause) }
             }
         }
         progress = ""
         _ = await speak(ExplanationSay.done)
         if !stopped { lines.append("✓ Açıklama \(rounds > 1 ? "\(rounds) kez " : "")okundu.") }
+    }
+
+    /// Cümleler arası bekleme: "Durdur" beklemeyi de hemen keser
+    private func wait(_ seconds: TimeInterval) async {
+        var left = seconds
+        while left > 0, !stopped {
+            let step = min(0.25, left)
+            await sleep(step)
+            left -= step
+        }
     }
 
     /// Okuma cümlesi; okunamazsa (kulaklık yok, durduruldu) false. `answer`: açıklamanın parçası, cevap okuma hızıyla okunur (Ayarlar)

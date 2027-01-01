@@ -44,6 +44,7 @@ final class AppSettings: ObservableObject {
         static let explanationRepeats = "v5.explanationRepeats"
         static let explainByVoice = "v5.explainByVoice"
         static let answerRate = "v5.answerRate"
+        static let sentencePause = "v5.sentencePause"
     }
 
     /// Kullanıcının verdiği kestirme adları. Uygulama ilk açıldığında (bir kez) ilgili alanlara yazılır; sonra Ayarlar'dan silinip
@@ -370,6 +371,26 @@ final class AppSettings: ObservableObject {
 
     static let explanationRepeatsRange = 1...5
 
+    /// Geniş açıklamada cümleler arası bekleme, saniye (kullanıcı isteği 2027-01-01; 0 = bekleme yok, varsayılan). 0'dan büyükse açıklama cümle cümle
+    /// okunur ve her cümleden sonra bu kadar beklenir.
+    @Published var sentencePause: Double {
+        didSet {
+            let fixed = AppSettings.clampSentencePause(sentencePause)
+            if fixed != sentencePause { sentencePause = fixed; return }
+            defaults.set(sentencePause, forKey: Key.sentencePause)
+        }
+    }
+
+    static let sentencePauseRange: ClosedRange<Double> = 0...10
+    static let sentencePauseStep = 0.5
+
+    /// 0…10 sn, yarım saniyelik adımlarla
+    static func clampSentencePause(_ seconds: Double) -> Double {
+        guard seconds.isFinite else { return 0 }
+        let bounded = min(max(seconds, sentencePauseRange.lowerBound), sentencePauseRange.upperBound)
+        return (bounded / sentencePauseStep).rounded() * sentencePauseStep
+    }
+
     /// Cevap okuma hızı, yüzde (kullanıcı isteği 2027-01-01; bkz. `AnswerRate`): %100 olağan (önceki sürümler), %10 aşırı yavaş, %200 çok hızlı.
     /// Gemini'den gelen sınav cevaplarına, cevap tekrarına ve geniş açıklamaya uygulanır; programın duyuruları olağan hızda kalır.
     @Published var answerRatePercent: Int {
@@ -449,6 +470,7 @@ final class AppSettings: ObservableObject {
         explanationRepeats = AppSettings.clampExplanationRepeats(defaults.object(forKey: Key.explanationRepeats) as? Int ?? 1)
         explainByVoice = defaults.object(forKey: Key.explainByVoice) as? Bool ?? false
         answerRatePercent = AnswerRate.clamp(defaults.object(forKey: Key.answerRate) as? Int ?? AnswerRate.normal)
+        sentencePause = AppSettings.clampSentencePause(defaults.object(forKey: Key.sentencePause) as? Double ?? 0)
         clipboardMarker = defaults.object(forKey: ClipboardFlag.usesClipboardKey) as? Bool ?? true
         spokenWarnings = defaults.object(forKey: Key.spokenWarnings) as? Bool ?? true
         instantDetection = defaults.object(forKey: Key.instantDetection) as? Bool ?? true

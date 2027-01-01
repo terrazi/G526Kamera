@@ -96,6 +96,25 @@ enum ExplanationText {
         return out
     }
 
+    /// Cümle cümle okuma (Ayarlar > "Cümleler arası bekleme" açıkken): her cümle ayrı parça; `limit` harften uzun cümle virgülden ya da
+    /// sözcük sınırından bölünür. Parçalar birleşince metnin bütün sözcükleri yerindedir.
+    static func sentenceParts(_ text: String, limit: Int = chunkLimit) -> [String] {
+        var out: [String] = []
+        for paragraph in text.components(separatedBy: "\n") {
+            let p = paragraph.trimmed
+            guard !p.isEmpty else { continue }
+            for sentence in sentences(p) { out.append(contentsOf: split(sentence, limit: limit)) }
+        }
+        return out
+    }
+
+    /// Cümleler arası bekleme yazısı: "yok", "1 sn", "1,5 sn"
+    static func pauseLabel(_ seconds: Double) -> String {
+        guard seconds > 0 else { return "yok" }
+        let whole = seconds.rounded() == seconds
+        return (whole ? String(Int(seconds)) : String(format: "%.1f", seconds).replacingOccurrences(of: ".", with: ",")) + " sn"
+    }
+
     /// Paragrafı cümlelere ayırır (nokta, soru ve ünlem işaretinden sonra gelen boşlukta)
     private static func sentences(_ text: String) -> [String] {
         var result: [String] = []

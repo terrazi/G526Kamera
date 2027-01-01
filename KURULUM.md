@@ -107,6 +107,9 @@ kulaklıktan okur. Yalnız sınav dururken, ana ekrandaki **Geniş açıklama** 
 - **Okuma:** açıklama paragraf paragraf, **Ayarlar > Geniş açıklama > "Açıklama kaç kez okunsun"** (1–5, varsayılan 1) kadar okunur; okumalar
   arasında "Açıklama yeniden okunuyor" denir. **Durdur** hemen susturur; **Açıklamayı yeniden oku** son açıklamayı bir kez daha okur.
   Kulaklık bağlı değilse okunmaz (telefondan ses verilmez); metin ekranda ve dosyadadır.
+- **Okuma hızı ve cümleler arası bekleme:** Ayarlar'da **"Cevap okuma hızı"** (%10 aşırı yavaş … %100 olağan … %200; sınav cevaplarına da
+  uygulanır) ve **"Cümleler arası bekleme"** (yok, ya da 0,5–10 sn). Bekleme seçilirse açıklama cümle cümle okunur ve her cümleden sonra o kadar
+  beklenir; "Durdur" beklemeyi de keser.
 - **Kayıt:** her açıklama kayıt klasörünün **Aciklamalar** alt klasörüne tarih-saat adlı metin dosyası olarak yazılır
   (`2027-01-01-154012.txt`); yanına sorunun görüntüsü (`…_soru.pdf` / `.jpg`) ya da ses kaydı (`…_soru.wav`) konur.
 - "Soruları verilen kaynaklara göre cevapla" açıksa açıklama da önce kaynaklara dayandırılır. Çözüm kuralları (tek satırlık cevap biçimine göre

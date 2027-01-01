@@ -24,7 +24,12 @@ final class ExplanationTests: XCTestCase {
 
     private static let date = Date(timeIntervalSince1970: 1_798_812_012)   // 1 Ocak 2027 14:00:12 UTC
 
-    private func rig(busy: Bool = false, key: Bool = true, stayOnWifi: Bool = false) -> Rig {
+    /// Bekleme çağrılarının toplamı (cümleler arası bekleme sınaması)
+    private final class PauseLog {
+        var total: TimeInterval = 0
+    }
+
+    private func rig(busy: Bool = false, key: Bool = true, stayOnWifi: Bool = false, pauses: PauseLog = PauseLog()) -> Rig {
         let defaults = UserDefaults(suiteName: "g526.testler.\(UUID().uuidString)")!
         let settings = AppSettings(defaults: defaults)
         let cameraSettings = CameraSettings(defaults: defaults)
@@ -45,7 +50,7 @@ final class ExplanationTests: XCTestCase {
         let runner = ExplanationRunner(camera: camera, shortcuts: shortcuts, health: health, settings: settings, cameraSettings: cameraSettings,
                                        explaining: explaining, speaker: speaker, route: route, listener: listener, recorder: recorder,
                                        store: store, scheduler: scheduler, busyElsewhere: { busy }, keyReady: { key },
-                                       sleep: { _ in }, now: { ExplanationTests.date })
+                                       sleep: { seconds in pauses.total += seconds }, now: { ExplanationTests.date })
         return Rig(runner: runner, camera: camera, shortcuts: shortcuts, health: health, settings: settings, cameraSettings: cameraSettings,
                    explaining: explaining, speaker: speaker, route: route, listener: listener, recorder: recorder, store: store,
                    scheduler: scheduler)
@@ -87,6 +92,45 @@ final class ExplanationTests: XCTestCase {
         XCTAssertTrue(pieces.count > 1)
         XCTAssertTrue(pieces.allSatisfy { $0.count <= ExplanationText.chunkLimit })
         XCTAssertEqual(pieces.joined(separator: " "), long.trimmed)
+    }
+
+    func testSentenceByPauseReadingSplitsEverySentence() {
+        XCTAssertEqual(ExplanationText.sentenceParts("Birinci cümle. İkinci cümle?\n\nÜçüncü!"), ["Birinci cümle.", "İkinci cümle?", "Üçüncü!"])
+        XCTAssertEqual(ExplanationText.pauseLabel(0), "yok")
+        XCTAssertEqual(ExplanationText.pauseLabel(1), "1 sn")
+        XCTAssertEqual(ExplanationText.pauseLabel(1.5), "1,5 sn")
+    }
+
+    func testTheSentencePauseSettingIsSavedInHalfSeconds() {
+        let defaults = UserDefaults(suiteName: "g526.testler.\(UUID().uuidString)")!
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertEqual(settings.sentencePause, 0, "Varsayılan: bekleme yok (eski okuma)")
+        settings.sentencePause = 12
+        XCTAssertEqual(settings.sentencePause, 10)
+        settings.sentencePause = 1.3
+        XCTAssertEqual(settings.sentencePause, 1.5)
+        XCTAssertEqual(AppSettings(defaults: defaults).sentencePause, 1.5)
+    }
+
+    func testWithASentencePauseTheExplanationIsReadSentenceBySentenceWithWaits() async {
+        let pauses = PauseLog()
+        let r = rig(pauses: pauses)
+        r.settings.sentencePause = 2
+        r.camera.results = [.success(shotWithPDF())]
+        r.explaining.results = [.success(FakeExplaining.reply("Bir. İki.\n\nÜç."))]
+        await r.runner.runCamera()
+        XCTAssertEqual(r.speaker.spoken, [ExplanationSay.cameraStart, ExplanationSay.captured, "Bir.", "İki.", "Üç.", ExplanationSay.done])
+        XCTAssertEqual(pauses.total, 4, accuracy: 0.001, "İlk iki cümleden sonra ikişer saniye; son cümleden sonra beklenmez")
+    }
+
+    func testWithoutASentencePauseParagraphsAreReadWithoutWaiting() async {
+        let pauses = PauseLog()
+        let r = rig(pauses: pauses)
+        r.camera.results = [.success(shotWithPDF())]
+        r.explaining.results = [.success(FakeExplaining.reply("Bir. İki.\n\nÜç."))]
+        await r.runner.runCamera()
+        XCTAssertEqual(r.speaker.spoken, [ExplanationSay.cameraStart, ExplanationSay.captured, "Bir. İki.", "Üç.", ExplanationSay.done])
+        XCTAssertEqual(pauses.total, 0)
     }
 
     func testUnreadableAnswerIsRecognized() {
