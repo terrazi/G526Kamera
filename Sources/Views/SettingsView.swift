@@ -18,6 +18,7 @@ struct SettingsView: View {
             Form {
                 startSection
                 geminiSection
+                explanationSection
                 geminiProfilesSection
                 sectionsSection
                 folderSection
@@ -231,6 +232,18 @@ struct SettingsView: View {
                     .foregroundColor(.secondary)
             }
             HelpRow("Uyarıları sesli söyle: ekrana yazılan her uyarı (internet koptu, mikrofon yok, Kestirmeler sorunu gideremedi, şarj azaldı, ücretli modelden cevaplandı…) kulaklıktan da kısaca söylenir. Yalnız Bluetooth kulaklıktan çalar; kulaklık yoksa hiçbir şey çalınmaz. Soru okunurken ya da cevap verilirken araya girmez, sıradaki sessiz ana kalır. “Otomatik”, telefonda kurulu en kaliteli Türkçe sesi seçer. Daha doğal bir ses için iPhone Ayarlar > Erişilebilirlik > Konuşulan İçerik > Sesler > Türkçe bölümünden “Gelişmiş” ya da “Premium” bir ses indirin, sonra bu ekrana dönün. Bu ses kısa anonslarda (“Ben hazırım…”), Gemini sesi kapalıyken ve Gemini sesi çalışmazken cevaplarda kullanılır; seçtiğiniz sesi ana ekrandaki “Sesi dene” ile kulaklıktan dinleyebilirsiniz (ses telefon hoparlöründen çıkmaz). Ekranı kıs: ayar açıkken test başlasın başlamasın ekran kısılır; kısma hafiftir, ekran tamamen kararmaz, yazılar seçilebilir kalır. Pil daha yavaş biter; ekran açık kalır (Kestirmeler için gerekir). iOS parlaklık atamasını bazen yok saydığı ya da otomatik parlaklık geri yükselttiği için ekranın üstüne dokunuşları geçiren hafif bir örtü de konur ve parlaklık birkaç saniyede bir denetlenir. Kırmızı bir uyarı çıkınca, ekrana bakıp görebilmeniz için parlaklık kullanıcı ayarına geri verilir (kırmızı uyarı sürdükçe ekran kısılmaz; neden kısılmadığı bu ayarın altında yazar); uygulamadan çıkınca da geri verilir.")
+        }
+    }
+
+    // MARK: Geniş açıklama
+
+    private var explanationSection: some View {
+        AccordionSection(id: "aciklama", title: "Geniş açıklama") {
+            Stepper("Açıklama kaç kez okunsun: \(settings.explanationRepeats)", value: $settings.explanationRepeats,
+                    in: AppSettings.explanationRepeatsRange)
+            Toggle("Soruyu yaka mikrofonuyla da sorabileyim", isOn: $settings.explainByVoice)
+            HelpRow("Geniş açıklama: ana ekrandaki “Kamerayla çek ve açıkla” düğmesiyle soru (çoktan seçmeli olması gerekmez: açık uçlu soru, konu başlığı, kavram da olur) kamerayla çekilir ve Gemini'den sorunun ve konusunun EN GENİŞ VE KAPSAMLI açıklaması istenir: temel kavramlar, arka plan, adım adım çözüm, örnekler, sık yapılan yanlışlar, şıkların tek tek değerlendirilmesi ve özet. Uzunluk sınırı yoktur; açıklama birkaç dakika sürebilir. Açıklama Bluetooth kulaklıktan, paragraf paragraf, yukarıda seçilen sayıda okunur (telefondan ses verilmez); “Durdur” hemen susturur, “Açıklamayı yeniden oku” bir kez daha okur. Açıklama ayrıca kayıt klasöründeki Aciklamalar klasörüne tarih-saat adlı metin dosyası olarak yazılır, yanına sorunun görüntüsü (ya da ses kaydı) konur. Yalnız sınav dururken çalışır; çoktan seçmeli sınav bundan etkilenmez.")
+            HelpRow("Yaka mikrofonuyla sorma: işaretliyken ana ekranda “Yaka mikrofonuyla sor ve açıkla” düğmesi de görünür. iPhone'un Lightning girişine takılı kablosuz mikrofonun (alıcı takılı, verici açık) sesi kullanılır: soruyu okuyun, bitince “Açıkla” deyin ya da ekrandaki “Bitti, açıkla” düğmesine basın (en çok 3 dakika). Sesiniz ve telefonun anladığı metin Gemini'ye gider. Bu sırada ses Bluetooth kulaklığın yalnız dinleme profiliyle çalar; iş bitince program sınavdaki düzene (kulaklığın mikrofonu) döner. Ses kulaklık yerine mikrofon alıcısına giderse ana ekrandaki ses çıkışı düğmesinden kulaklığı seçin. Kapalıyken (varsayılan) düğme görünmez ve Lightning mikrofon hiç kullanılmaz.")
         }
     }
 

@@ -8,7 +8,10 @@ struct ContentView: View {
     @EnvironmentObject private var camera: CameraSettings
     @EnvironmentObject private var cameraController: CameraCaptureController
     @EnvironmentObject private var tester: CameraTester
+    @EnvironmentObject private var explainer: ExplanationRunner
     @State private var showSettings = false
+    /// Son açıklamanın tamamı mı, başı mı gösteriliyor
+    @State private var explanationOpen = false
     @State private var confirmEnd = false
     /// "Programı kapat" düğmesine dokununca açılan yuvarlak, basılı tutmalı kapatma düğmesi görünüyor mu
     @State private var showCloseHold = false
@@ -24,6 +27,7 @@ struct ContentView: View {
                     if !session.checkup.isEmpty { checkupList }
                     if !session.questions.isEmpty || liveBoxVisible || passageNote != nil { questionList }
                     controls
+                    if session.phase.isAtRest || explainer.running { explanationCard }
                     outputPicker
                     Text(BuildInfo.version)
                         .font(.caption2)
@@ -385,11 +389,11 @@ struct ContentView: View {
                 Button("Başlat") { session.start() }
                     .buttonStyle(.borderedProminent)
                     .tint(.green)
-                    .disabled(tester.running)   // deneme çekimi sürerken telefon kameranın ağındadır
+                    .disabled(tester.running || explainer.running)   // deneme çekimi ya da açıklama sürerken telefon kameranın ağında olabilir
                 // "Başlat" kapanan sınava kaldığı yerden devam eder; önceki kaydı kapatıp baştan başlamak için bu düğme kullanılır
                 Button("Yeni sınav başlat") { session.startNewExam() }
                     .buttonStyle(.bordered)
-                    .disabled(tester.running)
+                    .disabled(tester.running || explainer.running)
                 trialButton
                 Button("Cevapları Tekrarla") { session.startReplay() }
                     .buttonStyle(.bordered)
@@ -434,7 +438,7 @@ struct ContentView: View {
             Task { await tester.runTrial() }
         }
         .buttonStyle(.bordered)
-        .disabled(tester.running)
+        .disabled(tester.running || explainer.running)
         if tester.running && tester.showsTrial {
             Button(tester.stopping ? "Durduruluyor…" : "Denemeyi durdur") { tester.stop() }
                 .buttonStyle(.bordered)
@@ -457,6 +461,67 @@ struct ContentView: View {
     }
 
     private var cameraSettingsSeconds: Int { return camera.seriesSeconds }
+
+    /// Geniş açıklama (kullanıcı isteği 2027-01-01): soru kamerayla çekilir ya da (Ayarlar'da açıksa) Lightning girişine takılı kablosuz yaka
+    /// mikrofonuyla sorulur; Gemini'nin en geniş açıklaması kulaklıktan okunur ve kayıt klasörüne yazılır. Yalnız sınav dururken.
+    private var explanationCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Geniş açıklama").font(.headline)
+            if explainer.running {
+                if !explainer.progress.isEmpty {
+                    Text(explainer.progress).font(.subheadline.weight(.semibold))
+                }
+                if explainer.stage == .listening {
+                    Text(explainer.liveText.isEmpty ? "Dinleniyor… soruyu okuyun." : explainer.liveText)
+                        .font(.subheadline)
+                        .lineLimit(8)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Bitti, açıkla") { explainer.finishVoice() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.green)
+                }
+                Button("Durdur") { explainer.stop() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+            } else {
+                Button("Kamerayla çek ve açıkla") { Task { await explainer.runCamera() } }
+                    .buttonStyle(.bordered)
+                    .disabled(tester.running || !session.phase.isAtRest)
+                if settings.explainByVoice {
+                    Button("Yaka mikrofonuyla sor ve açıkla") { Task { await explainer.runVoice() } }
+                        .buttonStyle(.bordered)
+                        .disabled(tester.running || !session.phase.isAtRest)
+                }
+                if !explainer.lastText.isEmpty {
+                    Button("Açıklamayı yeniden oku") { Task { await explainer.replay() } }
+                        .buttonStyle(.bordered)
+                        .disabled(tester.running || !session.phase.isAtRest)
+                }
+            }
+            ForEach(Array(explainer.lines.enumerated()), id: \.offset) { _, line in
+                Text(line)
+                    .font(.footnote)
+                    .foregroundColor(line.hasPrefix("✗") ? .orange : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !explainer.lastText.isEmpty {
+                Text(explainer.lastText)
+                    .font(.subheadline)
+                    .lineLimit(explanationOpen ? nil : 10)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Button(explanationOpen ? "Kısalt" : "Tümünü göster") { explanationOpen.toggle() }
+                    .font(.footnote)
+                if !explainer.lastFile.isEmpty {
+                    Text("Dosya: kayıt klasörü > " + explainer.lastFile).font(.caption2).foregroundColor(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(Color(.secondarySystemBackground))
+        .cornerRadius(12)
+    }
 
     private var outputPicker: some View {
         VStack(alignment: .leading, spacing: 4) {

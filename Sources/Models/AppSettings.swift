@@ -41,6 +41,8 @@ final class AppSettings: ObservableObject {
         static let deepThinking = "v4.deepThinking"
         static let auditBestModel = "v4.auditBestModel"
         static let lastAnsweredModel = "v4.lastAnsweredModel"
+        static let explanationRepeats = "v5.explanationRepeats"
+        static let explainByVoice = "v5.explainByVoice"
     }
 
     /// Kullanıcının verdiği kestirme adları. Uygulama ilk açıldığında (bir kez) ilgili alanlara yazılır; sonra Ayarlar'dan silinip
@@ -350,6 +352,27 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(auditBestModel, forKey: Key.auditBestModel) }
     }
 
+    /// Geniş açıklama (kullanıcı isteği 2027-01-01): açıklama kulaklıktan kaç kez okunsun (1...5; varsayılan 1)
+    @Published var explanationRepeats: Int {
+        didSet {
+            let fixed = AppSettings.clampExplanationRepeats(explanationRepeats)
+            if fixed != explanationRepeats { explanationRepeats = fixed; return }
+            defaults.set(explanationRepeats, forKey: Key.explanationRepeats)
+        }
+    }
+
+    /// Geniş açıklamada soru, iPhone'un Lightning girişine takılı kablosuz yaka mikrofonundan sesle de sorulabilsin (varsayılan KAPALI). Açıkken
+    /// ana ekranda "Yaka mikrofonuyla sor ve açıkla" düğmesi görünür. Çoktan seçmeli sınav bundan etkilenmez: orada giriş kulaklığın mikrofonudur.
+    @Published var explainByVoice: Bool {
+        didSet { defaults.set(explainByVoice, forKey: Key.explainByVoice) }
+    }
+
+    static let explanationRepeatsRange = 1...5
+
+    static func clampExplanationRepeats(_ count: Int) -> Int {
+        return min(max(count, explanationRepeatsRange.lowerBound), explanationRepeatsRange.upperBound)
+    }
+
     /// Dosya yolunda en son cevap veren Gemini profili (ad ve model; anahtar yazılmaz): sıradaki taramada ilk o denenir, uygulama yeniden açılınca
     /// da hatırlanır (bkz. `GeminiAnswerService.fileOrder`)
     var lastAnsweredModel: String? {
@@ -412,6 +435,8 @@ final class AppSettings: ObservableObject {
         solveRules = defaults.object(forKey: Key.solveRules) as? Bool ?? true
         deepThinking = defaults.object(forKey: Key.deepThinking) as? Bool ?? false
         auditBestModel = defaults.object(forKey: Key.auditBestModel) as? Bool ?? true
+        explanationRepeats = AppSettings.clampExplanationRepeats(defaults.object(forKey: Key.explanationRepeats) as? Int ?? 1)
+        explainByVoice = defaults.object(forKey: Key.explainByVoice) as? Bool ?? false
         clipboardMarker = defaults.object(forKey: ClipboardFlag.usesClipboardKey) as? Bool ?? true
         spokenWarnings = defaults.object(forKey: Key.spokenWarnings) as? Bool ?? true
         instantDetection = defaults.object(forKey: Key.instantDetection) as? Bool ?? true

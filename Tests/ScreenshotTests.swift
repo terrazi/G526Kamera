@@ -14,6 +14,7 @@ final class ScreenshotTests: XCTestCase {
         let model: SettingsViewModel
         let controller: CameraCaptureController
         let tester: CameraTester
+        let explainer: ExplanationRunner
     }
 
     private func rig(cameraFlow: Bool = false) -> Rig {
@@ -22,7 +23,11 @@ final class ScreenshotTests: XCTestCase {
         let controller = CameraCaptureController(settings: h.cameraSettings)
         let tester = CameraTester(camera: FakeCamera(), shortcuts: FakeShortcuts(), health: FakeHealth(), settings: h.settings,
                                   cameraSettings: h.cameraSettings, sessionActive: { false }, sleep: { _ in })
-        return Rig(h: h, model: model, controller: controller, tester: tester)
+        let explainer = ExplanationRunner(camera: FakeCamera(), shortcuts: FakeShortcuts(), health: FakeHealth(), settings: h.settings,
+                                          cameraSettings: h.cameraSettings, explaining: FakeExplaining(), speaker: FakeSpeaker(), route: FakeRoute(),
+                                          listener: FakeListener(), recorder: FakeRecorder(), store: MemoryExplanationStore(),
+                                          scheduler: ManualScheduler(), busyElsewhere: { false }, keyReady: { true }, sleep: { _ in })
+        return Rig(h: h, model: model, controller: controller, tester: tester, explainer: explainer)
     }
 
     private func withEnvironment<V: View>(_ view: V, _ r: Rig) -> some View {
@@ -32,6 +37,7 @@ final class ScreenshotTests: XCTestCase {
             .environmentObject(r.h.cameraSettings)
             .environmentObject(r.controller)
             .environmentObject(r.tester)
+            .environmentObject(r.explainer)
             .environmentObject(r.model)
     }
 

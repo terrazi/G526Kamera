@@ -68,6 +68,7 @@ jobs:
           if [ "$GITHUB_REF_NAME" = "yeni-surum" ]; then TAG=yeni-surum; fi
           if [ "$GITHUB_REF_NAME" = "surum-3" ]; then TAG=surum-3; fi
           if [ "$GITHUB_REF_NAME" = "surum-4" ]; then TAG=surum-4; fi
+          if [ "$GITHUB_REF_NAME" = "surum-5" ]; then TAG=surum-5; fi
           gh release delete "$TAG" --cleanup-tag --yes --repo "$GITHUB_REPOSITORY" || true
           gh release create "$TAG" build/ipa/G526CameraDrive-unsigned.ipa \
             --repo "$GITHUB_REPOSITORY" \
@@ -169,6 +170,7 @@ jobs:
           if [ "$GITHUB_REF_NAME" = "yeni-surum" ]; then TAG=yeni-surum; fi
           if [ "$GITHUB_REF_NAME" = "surum-3" ]; then TAG=surum-3; fi
           if [ "$GITHUB_REF_NAME" = "surum-4" ]; then TAG=surum-4; fi
+          if [ "$GITHUB_REF_NAME" = "surum-5" ]; then TAG=surum-5; fi
           gh release upload "$TAG" "$GITHUB_WORKSPACE/ekran-goruntuleri.zip" --clobber --repo "$GITHUB_REPOSITORY" || true
 
       - name: Upload screenshots

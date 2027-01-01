@@ -161,7 +161,7 @@ final class GeminiAnswerService: Answering {
     """
 
     /// İsteğe dosya arama aracını (kaynak deposuyla) ve kaynak talimatını ekler. Alan adları Google'ın generateContent örneğindeki gibidir.
-    static func withSources(_ object: [String: Any], store: String) -> [String: Any] {
+    static func withSources(_ object: [String: Any], store: String, instruction: String = sourceInstruction) -> [String: Any] {
         var out = object
         var tools = (out["tools"] as? [[String: Any]]) ?? []
         // Birden çok depo (ortak + bölümün deposu) tek metinde, virgülle ayrılmış gelir
@@ -170,7 +170,7 @@ final class GeminiAnswerService: Answering {
         out["tools"] = tools
         var system = (out["systemInstruction"] as? [String: Any]) ?? [:]
         var parts = (system["parts"] as? [[String: Any]]) ?? []
-        parts.append(["text": sourceInstruction])
+        parts.append(["text": instruction])
         system["parts"] = parts
         out["systemInstruction"] = system
         return out
@@ -685,14 +685,18 @@ final class GeminiAnswerService: Answering {
     /// `store` verilirse (kaynaklara göre cevap) isteğe dosya arama aracı ve kaynak talimatı da eklenir.
     /// `solve` (ayrıntılı çözüm): sistem komutuna çözüm kuralları eklenir. `deep`: Gemini 3 ve sonrası modellerden de en yüksek düşünme düzeyi istenir
     /// (Gemini 2.x bu ayarı tanımaz, ona gönderilmez). Hiçbiri gerekmiyorsa gövdeye hiç dokunulmaz.
-    static func body(_ body: Data, forModel model: String, store: String? = nil, solve: Bool = false, deep: Bool = false) -> Data {
+    /// `explanation` (geniş açıklama isteği): kaynak deposu varsa cevap biçimini değil açıklamayı anlatan kaynak talimatı eklenir.
+    static func body(_ body: Data, forModel model: String, store: String? = nil, solve: Bool = false, deep: Bool = false,
+                     explanation: Bool = false) -> Data {
         let level = GeminiSupport.thinkingLevel(model: model, setting: deep ? "high" : "auto")
         let name = (store ?? "").trimmed
         guard level != nil || !name.isEmpty || solve,
               var object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return body }
         if solve { object = withSolveRules(object) }
         if let level = level { object = GeminiSupport.applyThinking(object, level: level) }
-        if !name.isEmpty { object = withSources(object, store: name) }
+        if !name.isEmpty {
+            object = withSources(object, store: name, instruction: explanation ? explainSourceInstruction : sourceInstruction)
+        }
         return (try? JSONSerialization.data(withJSONObject: object)) ?? body
     }
 
@@ -899,17 +903,19 @@ final class GeminiAnswerService: Answering {
     /// Tek gönderim. Yüksek düşünme düzeyi bu modelde reddedilirse (400) aynı istek ayarsız bir kez daha gönderilir ve profil bu çalıştırmada
     /// ayarsız sorulur (çözüm kuralları yine gider): ayarı tanımayan model yüzünden cevap sıradaki, daha zayıf modele kalmasın
     private func send(_ client: GeminiClient, _ profile: GeminiProfileInfo, body: Data, store: String?, solve: Bool, deep: Bool,
-                      timeout: TimeInterval) async throws -> Any {
+                      timeout: TimeInterval, explanation: Bool = false) async throws -> Any {
         let high = deep && !thinkingRefused.contains(profile.identity)
         do {
             return try await client.generate(model: profile.model, key: profile.key,
-                                             body: GeminiAnswerService.body(body, forModel: profile.model, store: store, solve: solve, deep: high),
+                                             body: GeminiAnswerService.body(body, forModel: profile.model, store: store, solve: solve, deep: high,
+                                                                            explanation: explanation),
                                              serverRetries: 0, timeout: timeout)
         } catch let error as GeminiError where high && GeminiAnswerService.thinkingRejection(error) {
             tlog("[gemini] düşünme düzeyi ayarı reddedildi (\(error.message)); \(profile.name) ayarsız yeniden deneniyor")
             thinkingRefused.insert(profile.identity)
             return try await client.generate(model: profile.model, key: profile.key,
-                                             body: GeminiAnswerService.body(body, forModel: profile.model, store: store, solve: solve),
+                                             body: GeminiAnswerService.body(body, forModel: profile.model, store: store, solve: solve,
+                                                                            explanation: explanation),
                                              serverRetries: 0, timeout: timeout)
         }
     }
@@ -934,10 +940,12 @@ final class GeminiAnswerService: Answering {
     /// yapılır: uzun bekleme zincirleme yinelenmez.
     private func runChain(body: Data, limit: TimeInterval, alternate: ((GeminiProfileInfo, GeminiClient) async -> Data?)? = nil,
                           slotOrder: Bool = false, deep: Bool = false, usualLimit: TimeInterval? = nil, excluding: String? = nil,
+                          rules: Bool = true, explanation: Bool = false,
                           parse: (String) -> [AnswerParser.Parsed]) async throws -> [GeminiReply] {
         let usable = GeminiProfiles.usable(profilesProvider())
         guard !usable.isEmpty else { throw GeminiError(Say.noKeyShort, .key) }
-        let solve = solveRulesEnabled()
+        // Geniş açıklama isteğine çözüm kuralları eklenmez: kurallar tek satırlık cevap biçimine göre yazılmıştır (`rules` false)
+        let solve = rules && solveRulesEnabled()
         if solve { tlog("[gemini] çözüm kuralları eklendi") }
         if deep { tlog("[gemini] yüksek düşünme düzeyi isteniyor; model başına bekleme \(Int(limit)) sn") }
         // `excluding`: arka planda denetçi olarak çalışan profil zincirde ayrıca denenmez (aynı modele iki istek gitmesin)
@@ -982,7 +990,7 @@ final class GeminiAnswerService: Answering {
                     let object: Any
                     do {
                         object = try await send(client, profile, body: sendBody, store: store, solve: solve, deep: deepNow,
-                                                timeout: wait + GeminiAnswerService.inlineAllowance(bytes: sendBody.count))
+                                                timeout: wait + GeminiAnswerService.inlineAllowance(bytes: sendBody.count), explanation: explanation)
                     } catch let error as GeminiError where store != nil && GeminiAnswerService.sourceRejection(error) {
                         // Önce kaynak deposu bırakılır (istek aynı kalır); yine reddedilirse ve PDF dosya olarak gitmişse PDF isteğin içinde gönderilir.
                         // Aynı istek kaynaksız kabul edilirse reddin nedeni depodur: profil bu çalıştırmada kaynaksız sorulur ve kullanıcı uyarılır.
@@ -992,12 +1000,12 @@ final class GeminiAnswerService: Answering {
                         var storeWasTheCause = true
                         do {
                             object = try await send(client, profile, body: sendBody, store: nil, solve: solve, deep: deepNow,
-                                                    timeout: wait + GeminiAnswerService.inlineAllowance(bytes: sendBody.count))
+                                                    timeout: wait + GeminiAnswerService.inlineAllowance(bytes: sendBody.count), explanation: explanation)
                         } catch let second as GeminiError where viaFile && [400, 403, 404].contains(second.status) {
                             storeWasTheCause = false
                             tlog("[gemini] yüklenen dosyayla istek reddedildi (HTTP \(second.status): \(second.message)); PDF isteğin içinde yeniden gönderiliyor")
                             object = try await send(client, profile, body: body, store: nil, solve: solve, deep: deepNow,
-                                                    timeout: wait + GeminiAnswerService.inlineAllowance(bytes: body.count))
+                                                    timeout: wait + GeminiAnswerService.inlineAllowance(bytes: body.count), explanation: explanation)
                         }
                         if storeWasTheCause {
                             sourceRefused.insert(profile.identity)
@@ -1006,7 +1014,7 @@ final class GeminiAnswerService: Answering {
                     } catch let error as GeminiError where viaFile && [400, 403, 404].contains(error.status) {
                         tlog("[gemini] yüklenen dosyayla istek reddedildi (HTTP \(error.status): \(error.message)); PDF isteğin içinde yeniden gönderiliyor")
                         object = try await send(client, profile, body: body, store: nil, solve: solve, deep: deepNow,
-                                                timeout: wait + GeminiAnswerService.inlineAllowance(bytes: body.count))
+                                                timeout: wait + GeminiAnswerService.inlineAllowance(bytes: body.count), explanation: explanation)
                     }
                     let parsedList = parse(try GeminiAnswerService.replyText(from: object))
                     if parsedList.isEmpty { throw GeminiError("Gemini cevap satırı vermedi.", .empty) }
@@ -1060,5 +1068,144 @@ final class GeminiAnswerService: Answering {
         var merged = GeminiError(trail.joined(separator: " "), decisive.kind, status: decisive.status)
         merged.timedOut = decisive.kind == lastError.kind && lastError.timedOut
         throw merged
+    }
+}
+
+// MARK: - Geniş açıklama (kullanıcı isteği 2027-01-01)
+
+/// Çoktan seçmeli cevap değil, sorunun ve konusunun en geniş, en kapsamlı açıklaması: kulaklıktan okunur ve kayıt klasörüne yazılır
+/// (bkz. `ExplanationRunner`). Soru kamerayla çekilir ya da (Ayarlar'da açıksa) Lightning girişine takılı kablosuz mikrofondan sesle okunur.
+@MainActor
+protocol Explaining: AnyObject {
+    /// Kamerayla çekilmiş soru. Dönen cevabın `text` alanı açıklamanın tamamıdır.
+    func explain(capture: CapturedQuestion) async throws -> GeminiReply
+    /// Sesle okunmuş soru: ses kaydı (WAV; asıl kaynak) ve telefonun konuşma tanımasının metni (ipucu). İkisinden biri boş olabilir.
+    func explain(audio: Data?, dictation: String) async throws -> GeminiReply
+}
+
+extension GeminiAnswerService: Explaining {
+    /// Her modelde açıklama için beklenecek süre (sn): uzun metin yazılır (görüntü ya da ses yüklemesi de buna girer)
+    static let explainPerModelLimit: TimeInterval = 240
+
+    /// Açıklamanın nasıl yazılacağı (kamera ve ses isteğinde ortak bölüm)
+    static let explainRules = """
+    GÖREVİN: Bu soruyu ve konusunu EN GENİŞ VE EN KAPSAMLI biçimde açıklamak; öğrencinin konuyu gerçekten öğrenmesini, benzer soruları \
+    kendi başına çözebilmesini sağlamak. Uzunluk sınırı YOKTUR: konunun gerektirdiği kadar uzun, ayrıntılı ve derin yaz; kısaltma, özetle geçiştirme. \
+    Soru çoktan seçmeli olmak zorunda değildir: açık uçlu bir soru, bir konu başlığı, bir kavram, bir metin ya da bir problem olabilir.
+
+    Açıklamada (soruya uyanların hepsi) şunlar bulunsun: önce soruyu kendi sözlerinle kısaca yeniden söyle ve neyin sorulduğunu belirt; \
+    konunun temel kavramları ve tanımları; konunun arka planı, tarihi ya da bağlamı; soruyu adım adım, gerekçeleriyle çöz ya da cevapla; \
+    açıklayıcı örnekler ve benzer durumlar; sık yapılan yanlışlar ve birbirine karıştırılan noktalar; konunun başka konularla bağlantıları; \
+    en sonda akılda kalması için kısa bir özet. Soru çoktan seçmeliyse doğru şıkkı harfi ve metniyle söyle, neden doğru olduğunu açıkla ve \
+    öbür şıkların her birinin neden yanlış olduğunu tek tek anlat. Sayısal bir soruysa işlemleri adım adım, her adımın nedeniyle göster ve sonucun sağlamasını yap.
+
+    Metin kulaklıktan SESLİ OKUNACAK: düz ve akıcı Türkçe konuşma diliyle yaz. Markdown, yıldız, diyez, madde işareti, numaralı liste, tablo, \
+    emoji ve ekrana özgü biçim kullanma; başlık yerine geçiş cümlesi kur ("Önce temel kavramlarla başlayalım."). Formülleri, sembolleri ve \
+    kesirleri okunuşlarıyla yaz ("x kare artı iki x", "üçte bir"); kısaltmaları ilk geçtiği yerde açık yaz. Her paragraf bir düşünceyi anlatsın, \
+    paragrafların arasına boş satır koy. Soru İngilizce ise açıklamayı Türkçe yap; İngilizce sözcük ve cümleleri olduğu gibi ver ve Türkçe \
+    anlamlarını söyle. Giriş ve kapanış nezaket cümlesi yazma; doğrudan açıklamaya başla.
+    """
+
+    /// Kamerayla çekilmiş soru için sistem komutu
+    static let explainSystemPrompt = """
+    Sen deneyimli, sabırlı ve konusuna hâkim bir öğretmensin. Mesajda kullanıcının kamerayla çektiği bir sorunun görüntüsü var: tek bir \
+    FOTOĞRAF ya da kamera soru üzerinde dururken saniyede bir çekilmiş ardışık fotoğrafların PDF'i (her sayfa bir fotoğraftır) ve (varsa) aynı \
+    sürenin kısa VİDEOSU. Bütün sayfaları ve videoyu birlikte değerlendir: bir yer bir fotoğrafta yarım, bulanık ya da parlamalıysa öbüründen \
+    tamamla. Üzerinde çalışılan soru görüntünün ortasındaki sorudur; kenarlarda yarım görünen başka sorular, sayfa numarası, üst ve alt bilgi \
+    başka şeylere aittir: onları yok say. Soruya ait ortak bir paragraf ya da metin görünüyorsa onu da oku ve açıklamada kullan.
+
+    \(GeminiAnswerService.explainRules)
+
+    Görüntüde hiçbir soru ya da konu okunamıyorsa (boş, bulanık ya da kapak sayfası) başka hiçbir şey yazmadan yalnız şunu yaz: \(ExplanationText.unreadable)
+    """
+
+    /// Sesle okunmuş soru için sistem komutu
+    static let explainVoicePrompt = """
+    Sen deneyimli, sabırlı ve konusuna hâkim bir öğretmensin. Mesajda kullanıcının bir soruyu sesli okuduğu SES KAYDI ve aynı sesin telefondaki \
+    Türkçe konuşma tanımadan (dikte) geçmiş metni var. Asıl kaynak ses kaydıdır: önce onu dinle; dikte metni yalnız ipucudur ve hatalarla dolu \
+    olabilir (İngilizce sözcükler Türkçe okunuşa benzeyen anlamsız sözcüklere dönüşmüş olabilir). Metni harfi harfine değil, kullanıcıya empati \
+    kurarak oku: hangi derste, ne sormaya çalıştığını ses benzerliğinden, bağlamdan ve konunun terimlerinden çıkar. Kaydın sonundaki "Açıkla", \
+    "Cevapla" ya da "Gönder" sözcüğü kaydı bitiren komuttur, soruya katma. Şıklar okunduysa A, B, C, D, E harfleriyle ya da Adana, Bursa, \
+    Ceyhan, Denizli, Erzurum sözcükleriyle okunmuş olabilir.
+
+    \(GeminiAnswerService.explainRules)
+
+    Kayıtta ve metinde anlaşılır hiçbir soru ya da konu yoksa (sessizlik, gürültü) başka hiçbir şey yazmadan yalnız şunu yaz: \(ExplanationText.unreadable)
+    """
+
+    /// Kaynak deposu açıkken açıklama isteğinin sistem komutuna eklenen talimat (sınav cevabındaki "açıklama yazma" kuralı burada geçerli değildir)
+    static let explainSourceInstruction = """
+    KAYNAKLAR: Bu istekte dosya arama aracı açıktır; kullanıcının yüklediği ders kaynakları (kitaplar, notlar) bu araçla aranır. Açıklamadan önce \
+    sorunun konusunu ve anahtar terimlerini kaynaklarda ara; açıklamayı önce kaynaklardaki bilgiye dayandır, kaynakta olmayanı kendi bilginle \
+    tamamla. Kaynaktaki bilgi ile kendi bilgin çelişirse KAYNAĞA uy. Metin sesli okunacağı için kaynak adı, sayfa numarası ya da dosya adı yazma.
+    """
+
+    /// Kamerayla çekilen sorunun açıklama isteği. Görüntü (PDF ya da fotoğraf) ve sığarsa video satır içi gider; metin istemi görüntülerden sonra gelir.
+    static func explainCaptureBody(_ shot: CapturedQuestion, fps: Double? = VideoRecorder.fps) throws -> Data {
+        var video: Data?
+        if shot.canSendVideo, let url = shot.video { video = try? Data(contentsOf: url) }
+        var parts: [[String: Any]] = [visualPart(photo: shot.photo, pdf: shot.pdf)]
+        if let video = video {
+            var part: [String: Any] = ["inlineData": ["mimeType": "video/mp4", "data": video.base64EncodedString()]]
+            if let fps = fps { part["videoMetadata"] = ["fps": fps] }
+            parts.append(part)
+        }
+        let pages = shot.pdf == nil ? 0 : max(shot.pageCount, 1)
+        let what = pages > 0
+            ? "sorunun \(pages) sayfalık PDF'i (saniyede bir çekilmiş ardışık fotoğraflar)" + (video == nil ? "" : " ve aynı sürenin kısa videosu")
+            : "soru sayfasının fotoğrafı" + (video == nil ? "" : " ve aynı sayfanın kısa videosu")
+        parts.append(["text": "Bu mesajda \(what) var. Görüntünün ortasındaki soruyu ve konusunu en geniş ve kapsamlı biçimde açıkla."])
+        var object: [String: Any] = [
+            "systemInstruction": ["parts": [["text": explainSystemPrompt]]],
+            "contents": [["role": "user", "parts": parts]]
+        ]
+        if shot.highResolution { object["generationConfig"] = ["mediaResolution": "MEDIA_RESOLUTION_HIGH"] }
+        return try JSONSerialization.data(withJSONObject: object)
+    }
+
+    /// Sesle okunan sorunun açıklama isteği: dikte metni (ipucu) ve ses kaydı (asıl kaynak)
+    static func explainVoiceBody(audio: Data?, dictation: String) throws -> Data {
+        let heard = dictation.trimmed
+        var text = audio == nil
+            ? "Bu mesajda sesle okunan sorunun yalnız dikte metni var (ses kaydı alınamadı):\n"
+            : "Bu mesajda soruyu okuyanın ses kaydı var (asıl kaynak). Dikte metni yalnız ipucudur, hatalı olabilir:\n"
+        text += heard.isEmpty ? "(dikte metni yok; yalnız ses kaydını dinle)" : heard
+        text += "\n\nBu soruyu ve konusunu en geniş ve kapsamlı biçimde açıkla."
+        var parts: [[String: Any]] = [["text": text]]
+        if let audio = audio {
+            parts.append(["inlineData": ["mimeType": "audio/wav", "data": audio.base64EncodedString()]])
+        }
+        let object: [String: Any] = [
+            "systemInstruction": ["parts": [["text": explainVoicePrompt]]],
+            "contents": [["role": "user", "parts": parts]]
+        ]
+        return try JSONSerialization.data(withJSONObject: object)
+    }
+
+    func explain(capture: CapturedQuestion) async throws -> GeminiReply {
+        guard !GeminiProfiles.usable(profilesProvider()).isEmpty else { throw GeminiError(Say.noKeyShort, .key) }
+        let body = try GeminiAnswerService.explainCaptureBody(capture)
+        do {
+            return try await runExplanation(body)
+        } catch let error as GeminiError where error.status == 400 && error.kind == .http && capture.sendsFrameRate {
+            tlog("[açıklama] kare hızı ayarıyla istek reddedildi (\(error.message)); ayarsız yeniden deneniyor")
+            return try await runExplanation(try GeminiAnswerService.explainCaptureBody(capture, fps: nil))
+        }
+    }
+
+    func explain(audio: Data?, dictation: String) async throws -> GeminiReply {
+        guard !GeminiProfiles.usable(profilesProvider()).isEmpty else { throw GeminiError(Say.noKeyShort, .key) }
+        return try await runExplanation(try GeminiAnswerService.explainVoiceBody(audio: audio, dictation: dictation))
+    }
+
+    /// Profil zinciri sınav cevabındakiyle aynıdır; farklar: cevap tek satıra çözülmez (metnin tamamı açıklamadır), çözüm kuralları eklenmez,
+    /// model başına bekleme uzundur
+    private func runExplanation(_ body: Data) async throws -> GeminiReply {
+        let replies = try await runChain(body: body, limit: GeminiAnswerService.explainPerModelLimit, rules: false, explanation: true,
+                                         parse: { raw in
+            let text = ExplanationText.clean(raw)
+            return text.isEmpty ? [] : [AnswerParser.Parsed(number: nil, option: "", text: text, spoken: text)]
+        })
+        return replies[0]
     }
 }

@@ -79,6 +79,12 @@ final class FakeRoute: AudioRouteProviding {
         }
     }
 
+    /// Geniş açıklamada sesle sorma: Lightning mikrofon takılı mı ve harici mikrofon kipinin açılıp kapanışları (sırayla)
+    var externalMic = true
+    private(set) var externalModes: [Bool] = []
+    func setExternalMicMode(_ on: Bool) { externalModes.append(on) }
+    func hasExternalMic() -> Bool { return externalMic }
+
     /// Arama/alarm/Siri sesi böldü (began) ya da bitti
     func interrupt(began: Bool) { onInterruption?(began) }
 
@@ -662,4 +668,60 @@ final class FakeJournal: RunJournaling {
 /// Kapanma sayacı ("Programı kapat" gerçekten çıkışı istedi mi)
 final class ExitCounter {
     var count = 0
+}
+
+/// Geniş açıklama: Gemini'nin açıklamasını taklit eder (sırayla verilecek sonuçlar; boşsa hata)
+@MainActor
+final class FakeExplaining: Explaining {
+    var results: [Result<GeminiReply, Error>] = []
+    private(set) var captureCalls: [CapturedQuestion] = []
+    private(set) var voiceCalls: [(audio: Data?, dictation: String)] = []
+    /// true iken cevap `release()` ya da iptal gelene kadar bekler
+    var hold = false
+    private var gate: CheckedContinuation<Void, Never>?
+
+    static func reply(_ text: String, model: String = "fake") -> GeminiReply {
+        return GeminiReply(number: nil, option: "", text: text, spoken: text, model: model)
+    }
+
+    func release() {
+        gate?.resume()
+        gate = nil
+    }
+
+    private func next() async throws -> GeminiReply {
+        if hold {
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { gate = $0 }
+            } onCancel: {
+                Task { @MainActor in self.release() }
+            }
+        }
+        try Task.checkCancellation()
+        guard !results.isEmpty else { throw GeminiError("Açıklama hazırlanmadı.", .error) }
+        return try results.removeFirst().get()
+    }
+
+    func explain(capture: CapturedQuestion) async throws -> GeminiReply {
+        captureCalls.append(capture)
+        return try await next()
+    }
+
+    func explain(audio: Data?, dictation: String) async throws -> GeminiReply {
+        voiceCalls.append((audio, dictation))
+        return try await next()
+    }
+}
+
+/// Geniş açıklama: kayıtlar bellekte tutulur
+@MainActor
+final class MemoryExplanationStore: ExplanationStoring {
+    private(set) var records: [ExplanationRecord] = []
+    var fails = false
+
+    func save(_ record: ExplanationRecord) -> (url: URL?, warning: String?) {
+        records.append(record)
+        if fails { return (nil, nil) }
+        return (URL(fileURLWithPath: "/tmp/\(ExplanationText.folderName)/\(ExplanationText.fileBaseName(for: record.date)).txt"), nil)
+    }
 }

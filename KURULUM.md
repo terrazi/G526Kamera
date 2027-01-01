@@ -92,6 +92,26 @@ Ayarlar bölümleri **akordiyon** gibidir: açılışta yalnız başlıklar gör
 - **Anında tespit (nabız):** (açık gelir) Dinlerken mikrofonun ses verip vermediğine yarım saniyede bir, internete 5 saniyede bir (ağ yolu değişince hemen) bakılır. Mikrofon bir saniyeden uzun ses vermezse dinleme hemen yeniden kurulur ve yarım metin korunur; art arda 3 kez işe yaramazsa ses oturumu ve dinleme baştan kurulur (kulaklık sağlamsa Kestirme hiç çalışmaz; yalnız kulaklık yoldan çıkmışsa çalışır). iOS'un ses servisi çökerse ve ses motoru kendiliğinden durursa bildirim gelir gelmez aynı onarım başlar. İnternet için art arda iki nabız yoksa onarım başlar; bağlantı yokken her 2 saniyede bir bakıldığından internet dönünce 60 saniyelik yeniden deneme beklenmeden devam edilir. Kulaklık yoldan çıkınca çıkış kestirmesi 1 saniye sonra çalışır. Kısa kesintiden sonra uzun anons yerine yalnız "Hazır. Son soruyu tekrar oku." denir. Ana ekranda "Canlı: Kulaklık ✓ · Mikrofon ✓ · İnternet ✓" satırı görünür; Tanı ve günlük'te "[tespit]" satırları neyin ne zaman yakalandığını gösterir. Sorun çıkarsa Ayarlar'dan kapatılabilir.
 - **Cevaptan sonra sonraki soruyu iste:** (açık gelir) Cevap kulaklıktan okunup bitince program kendisi "Lütfen sonraki soruyu okuyun" der, ondan sonra dinlemeye geçer; "Cevapla" deyip numara sorulmasına kadar ne yapacağınızı düşünmeniz gerekmez. Bu cümle kayda yazılmaz (soru_N dosyasında yalnız cevap vardır). Cevap alınamadıysa söylenmez (zaten "Soruyu yeniden okuyun" denir). Ayarlardan kapatılabilir.
 
+## Geniş açıklama (Sürüm 5)
+
+Çoktan seçmeli sınavdan ayrı bir bölümdür: bir sorunun ya da konunun **birkaç dakikalık, en geniş ve kapsamlı açıklamasını** Gemini'den ister ve
+kulaklıktan okur. Yalnız sınav dururken, ana ekrandaki **Geniş açıklama** kutusundan çalışır; sınav akışı değişmez.
+
+- **Kamerayla çek ve açıkla:** sınavdaki gibi kameraya geçilir (Bağlantılar hep açık'ta kestirme çalışmaz), soru sesle konumlandırılarak çekilir,
+  internete dönülür ve çekim Gemini'ye gider. Soru çoktan seçmeli olmak zorunda değildir (açık uçlu soru, konu başlığı, kavram da olur).
+- **Yaka mikrofonuyla sor ve açıkla:** yalnız **Ayarlar > Geniş açıklama > "Soruyu yaka mikrofonuyla da sorabileyim"** işaretliyse görünür
+  (varsayılan kapalı). iPhone'un Lightning girişine takılı kablosuz mikrofon (alıcı takılı, verici açık) kullanılır: soruyu okuyun, bitince
+  **"Açıkla"** deyin ya da **"Bitti, açıkla"**ya basın (en çok 3 dakika; 1 dakika hiç söz duyulmazsa vazgeçilir). Ses kaydı ve telefonun
+  anladığı metin Gemini'ye gider. Bu sırada ses Bluetooth kulaklığın yalnız dinleme profiliyle (A2DP) çalar; iş bitince program sınavdaki düzene
+  (kulaklığın kendi mikrofonu) döner. Ses kulaklık yerine mikrofon alıcısına giderse ana ekrandaki ses çıkışı düğmesinden kulaklığı seçin.
+- **Okuma:** açıklama paragraf paragraf, **Ayarlar > Geniş açıklama > "Açıklama kaç kez okunsun"** (1–5, varsayılan 1) kadar okunur; okumalar
+  arasında "Açıklama yeniden okunuyor" denir. **Durdur** hemen susturur; **Açıklamayı yeniden oku** son açıklamayı bir kez daha okur.
+  Kulaklık bağlı değilse okunmaz (telefondan ses verilmez); metin ekranda ve dosyadadır.
+- **Kayıt:** her açıklama kayıt klasörünün **Aciklamalar** alt klasörüne tarih-saat adlı metin dosyası olarak yazılır
+  (`2027-01-01-154012.txt`); yanına sorunun görüntüsü (`…_soru.pdf` / `.jpg`) ya da ses kaydı (`…_soru.wav`) konur.
+- "Soruları verilen kaynaklara göre cevapla" açıksa açıklama da önce kaynaklara dayandırılır. Çözüm kuralları (tek satırlık cevap biçimine göre
+  yazılmıştır) açıklama isteğine eklenmez.
+
 ## Sesli komutlar
 
 Mikrofon açıkken, soruyu okumadan **tek başına** söylenen komutlar tanınır (cümle içinde geçen "testi bitirmek için…" komut sayılmaz, soru olarak gider):

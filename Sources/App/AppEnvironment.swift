@@ -12,6 +12,8 @@ final class AppEnvironment: ObservableObject {
     let cameraController: CameraCaptureController
     /// Sürüm 4: sınavdan önce kamera yolunu uçtan uca sınar (Ayarlar > Kamera > "Kamerayı dene")
     let cameraTester: CameraTester
+    /// Geniş açıklama bölümü (ana ekran): soru kamerayla ya da Lightning yaka mikrofonuyla sorulur, Gemini'nin en geniş açıklaması okunur
+    let explainer: ExplanationRunner
     let session: SessionViewModel
     let settingsModel: SettingsViewModel
     private let folderStore: FolderStore
@@ -114,12 +116,31 @@ final class AppEnvironment: ObservableObject {
         answering.onQuotaHit = { [weak session] profile, error in
             session?.noteQuotaHit(model: profile.name, message: error.message)
         }
+        // Geniş açıklama: kendi dinleyicisi ve ses kaydı vardır (sınavın dinleyicisine dokunmaz; ikisi aynı anda çalışmaz: açıklama yalnız sınav
+        // dururken başlar). Yaka mikrofonu yalnız Ayarlar'da açıksa ve yalnız bu bölümde kullanılır.
+        let explainRecorder = PCMRecorder()
+        let explainListener = OnDeviceSpeechListener(recorder: explainRecorder, wantsEnglish: { false })
+        var testerBox: CameraTester?
+        let explainer = ExplanationRunner(camera: cameraController, shortcuts: shortcuts, health: health, settings: settings, cameraSettings: camera,
+                                          explaining: answering, speaker: speaker, route: route, listener: explainListener,
+                                          recorder: explainRecorder,
+                                          store: FileExplanationStore(root: { folderStore.resolution() }),
+                                          scheduler: DispatchScheduler(),
+                                          busyElsewhere: { [weak session] in
+                                              !(session?.phase.isAtRest ?? true) || (testerBox?.running ?? false)
+                                          })
         self.settings = settings
         self.camera = camera
         self.cameraController = cameraController
-        self.cameraTester = CameraTester(camera: cameraController, shortcuts: shortcuts, health: health, settings: settings,
-                                         cameraSettings: camera, captureStore: captureStore,
-                                         sessionActive: { [weak session] in session?.phase.isRunning ?? false })
+        let tester = CameraTester(camera: cameraController, shortcuts: shortcuts, health: health, settings: settings,
+                                  cameraSettings: camera, captureStore: captureStore,
+                                  // Açıklama sürerken de kamera denenmez (ikisi aynı kamerayı ve bağlantıları kullanır)
+                                  sessionActive: { [weak session, weak explainer] in
+                                      (session?.phase.isRunning ?? false) || (explainer?.running ?? false)
+                                  })
+        testerBox = tester
+        self.cameraTester = tester
+        self.explainer = explainer
         self.session = session
         self.folderStore = folderStore
         self.sourceSync = sourceSync
@@ -202,8 +223,8 @@ final class AppEnvironment: ObservableObject {
 
     /// Zamanlı başlatma: uygulama açıkken saat dolunca, ya da bildirime dokunulunca oturum başlar
     private func wireStartTriggers() {
-        starter.onFire = { [weak self] in self?.session.start() }
-        notificationRouter.onTap = { [weak self] in self?.session.start() }
+        starter.onFire = { [weak self] in self?.startExam() }
+        notificationRouter.onTap = { [weak self] in self?.startExam() }
         UNUserNotificationCenter.current().delegate = notificationRouter
         Publishers.CombineLatest(settings.$startEnabled, settings.$startMinutes)
             .receive(on: DispatchQueue.main)
@@ -211,6 +232,19 @@ final class AppEnvironment: ObservableObject {
                 Task { @MainActor in self?.starter.apply(enabled: enabled, minutes: minutes) }
             }
             .store(in: &cancellables)
+    }
+
+    /// Zamanlanmış sınav başlıyor: geniş açıklama sürüyorsa önce durdurulur (kamera ve ses ikisine birden verilemez), bitince sınav başlar
+    private func startExam() {
+        guard explainer.running else {
+            session.start()
+            return
+        }
+        tlog("[açıklama] sınav saati geldi: açıklama durduruluyor")
+        Task { [weak self] in
+            await self?.explainer.stopAndWait()
+            self?.session.start()
+        }
     }
 
     /// Uygulama öne gelince zamanlayıcı yeniden kurulur (arka planda zamanlayıcılar duraklar); duraklatılmışsa ses yoluna yeniden bakılır

@@ -66,6 +66,9 @@ enum AudioRouting {
 
     /// Sesin gidebileceği tek yer: Bluetooth kulaklık. Telefonun hoparlörü/ahizesi ve kablolu çıkış güvenli sayılmaz.
     static let headphonePorts: Set<AVAudioSession.Port> = [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE]
+    /// Lightning girişine takılı (kablosuz yaka mikrofonunun alıcısı), USB ya da kablolu harici mikrofon: yalnız geniş açıklama bölümünde,
+    /// Ayarlar'da açıksa soruyu sesle sormak için kullanılır (bkz. `AudioRouteProviding.setExternalMicMode`)
+    static let externalMicPorts: Set<AVAudioSession.Port> = [.usbAudio, .headsetMic, .lineIn]
 
     static func verdict(_ snapshot: RouteSnapshot) -> RouteVerdict {
         let outputs = snapshot.outputs
@@ -138,6 +141,16 @@ protocol AudioRouteProviding: AnyObject {
     func snapshot() -> RouteSnapshot
     /// Girişi Bluetooth kulaklığın kendi mikrofonuna sabitler (Lightning'e takılı bir mikrofon alıcısı olsa da kullanılmaz)
     func preferHeadsetInput()
+    /// Harici mikrofon kipi (geniş açıklamada sesle sorma; kullanıcı isteği 2027-01-01). Açılınca ses oturumu Bluetooth'un yalnız çıkış profiline
+    /// (A2DP) alınır ve giriş Lightning girişine takılı mikrofona sabitlenir; kapanınca sınavdaki düzene (görüşme profili, kulaklık mikrofonu) döner.
+    func setExternalMicMode(_ on: Bool)
+    /// Lightning / USB / kablolu harici mikrofon takılı mı
+    func hasExternalMic() -> Bool
+}
+
+extension AudioRouteProviding {
+    func setExternalMicMode(_ on: Bool) {}
+    func hasExternalMic() -> Bool { return false }
 }
 
 /// Modül 2 (Kalkan): AVAudioSession .playAndRecord, seçenek yalnız [.allowBluetooth] (Bluetooth'un görüşme profili, HFP): çıkış da giriş de
@@ -162,6 +175,8 @@ final class AudioSessionGuard: AudioRouteProviding {
     private var interruptionObserver: NSObjectProtocol?
     private var headsetLine = LinkTimeline(name: "Kulaklık")
     private var mediaObservers: [NSObjectProtocol] = []
+    /// Harici mikrofon kipi açık mı (bkz. `setExternalMicMode`)
+    private var externalMode = false
 
     init(session: AVAudioSession = .sharedInstance()) {
         self.session = session
@@ -203,8 +218,57 @@ final class AudioSessionGuard: AudioRouteProviding {
 
     func configure() throws {
         reassertCount = 0
+        externalMode = false
         try session.setCategory(AudioSessionGuard.category, mode: .default, options: AudioSessionGuard.options)
         try session.setActive(true)
+    }
+
+    /// Geniş açıklamada sesle sorma. Eski yaka mikrofonu düzeninin aynısı (2026-11-19'a kadar): seçenek yalnız [.allowBluetoothA2DP]; görüşme
+    /// profili (HFP) kulaklığın mikrofonunu da girişe alır ve Lightning mikrofonla birlikte kullanılamaz (ses iPhone'a düşüyordu). A2DP yalnız
+    /// çıkıştır ve harici mikrofon girişiyle birlikte çalışır. Kapanınca `configure()` düzenine dönülür.
+    func setExternalMicMode(_ on: Bool) {
+        reassertCount = 0
+        if on {
+            do {
+                try session.setCategory(AudioSessionGuard.category, mode: .default, options: [.allowBluetoothA2DP])
+                try session.setActive(true)
+            } catch {
+                tlog("[ses yolu] harici mikrofon kipine geçilemedi: \(error.localizedDescription)")
+            }
+            externalMode = true
+            preferExternalInput()
+        } else {
+            guard externalMode else { return }
+            do {
+                try configure()
+            } catch {
+                tlog("[ses yolu] kulaklık düzenine dönülemedi: \(error.localizedDescription)")
+            }
+            preferHeadsetInput()
+        }
+        let inputs = session.currentRoute.inputs.map { $0.portName }.joined(separator: ", ")
+        tlog("[ses yolu] harici mikrofon kipi \(on ? "AÇIK" : "kapalı"); giriş: \(inputs.isEmpty ? "henüz yok" : inputs)")
+    }
+
+    func hasExternalMic() -> Bool {
+        return (session.availableInputs ?? []).contains { AudioRouting.externalMicPorts.contains($0.portType) }
+    }
+
+    /// Giriş harici mikrofona sabitlenir. Tercih verilmişse ve mikrofon yoldaysa dokunmaz; yolda değilse en çok 3 kez yeniden verir.
+    private func preferExternalInput() {
+        guard let external = (session.availableInputs ?? []).first(where: { AudioRouting.externalMicPorts.contains($0.portType) }) else { return }
+        if session.preferredInput?.uid == external.uid {
+            if session.currentRoute.inputs.contains(where: { $0.uid == external.uid }) {
+                reassertCount = 0
+                return
+            }
+            guard reassertCount < 3 else { return }
+            reassertCount += 1
+            try? session.setPreferredInput(nil)
+            try? session.setPreferredInput(external)
+            return
+        }
+        try? session.setPreferredInput(external)
     }
 
     /// iOS, çıkışı Bluetooth'a alınca girişi çoğu kez hemen listelemez (giriş, ses motoru çalışınca yola girer). Yol girişi boş
@@ -244,7 +308,7 @@ final class AudioSessionGuard: AudioRouteProviding {
     }
 
     private func routeDidChange() {
-        preferHeadsetInput()
+        if externalMode { preferExternalInput() } else { preferHeadsetInput() }
         let current = snapshot()
         // Kopma günlüğü: kulaklığın ne zaman koptuğu, ne kadar bağlı kaldığı ve ne kadar sonra döndüğü
         let verdict = AudioRouting.verdict(current)
