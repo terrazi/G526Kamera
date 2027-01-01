@@ -221,6 +221,9 @@ struct SettingsView: View {
             Text("Şu an: " + SpeechVoiceChooser.currentDescription(preferredID: settings.phoneVoiceID))
                 .font(.footnote)
                 .foregroundColor(.secondary)
+            Stepper("Cevap okuma hızı: " + AnswerRate.label(settings.answerRatePercent), value: $settings.answerRatePercent,
+                    in: AnswerRate.range, step: AnswerRate.step)
+            HelpRow("Cevap okuma hızı: Gemini'den gelen cevaplar (sınav cevabı, “Cevapları tekrarla”, sınav sonundaki kısa okuma) ve geniş açıklama bu hızla okunur. %100 olağan hızdır (önceki sürümler); %10'a kadar aşırı yavaş, %200'e kadar hızlı seçilebilir. Programın kendi duyuruları (“Kameraya geçiliyor”, “Hazırım”…) olağan hızda kalır. Gemini sesiyle üretilen cevaplar en çok yarı hıza yavaşlatılabilir: %50'nin altında cevaplar telefonun sesiyle okunur. Hız değişince daha önce telefonun sesiyle kaydedilmiş cevaplar kaydedildikleri hızla çalar.")
             Toggle("Uyarıları sesli söyle", isOn: $settings.spokenWarnings)
             HelpRow("Ses yalnız Bluetooth kulaklıktan verilir ve kulaklığın kendi mikrofonundan alınır; kulaklık ve mikrofonu tarama dahil hep açık kalır. Telefonun hoparlörü de kendi mikrofonu da kullanılmaz; kulaklık koparsa program susar ve kulaklığı bekler. Mikrofon açıkken kulaklık görüşme kipinde çalışır: ses telefon görüşmesi gibi biraz boğuk gelir. Mikrofon zorunlu değildir: çalışmazsa bir kez uyarılır, tarama yine kendiliğinden başlar.")
             Toggle("Anında tespit (mikrofon ve internet nabzı)", isOn: $settings.instantDetection)
@@ -241,6 +244,8 @@ struct SettingsView: View {
         AccordionSection(id: "aciklama", title: "Geniş açıklama") {
             Stepper("Açıklama kaç kez okunsun: \(settings.explanationRepeats)", value: $settings.explanationRepeats,
                     in: AppSettings.explanationRepeatsRange)
+            Stepper("Okuma hızı: " + AnswerRate.label(settings.answerRatePercent), value: $settings.answerRatePercent,
+                    in: AnswerRate.range, step: AnswerRate.step)
             Toggle("Soruyu yaka mikrofonuyla da sorabileyim", isOn: $settings.explainByVoice)
             HelpRow("Geniş açıklama: ana ekrandaki “Kamerayla çek ve açıkla” düğmesiyle soru (çoktan seçmeli olması gerekmez: açık uçlu soru, konu başlığı, kavram da olur) kamerayla çekilir ve Gemini'den sorunun ve konusunun EN GENİŞ VE KAPSAMLI açıklaması istenir: temel kavramlar, arka plan, adım adım çözüm, örnekler, sık yapılan yanlışlar, şıkların tek tek değerlendirilmesi ve özet. Uzunluk sınırı yoktur; açıklama birkaç dakika sürebilir. Açıklama Bluetooth kulaklıktan, paragraf paragraf, yukarıda seçilen sayıda okunur (telefondan ses verilmez); “Durdur” hemen susturur, “Açıklamayı yeniden oku” bir kez daha okur. Açıklama ayrıca kayıt klasöründeki Aciklamalar klasörüne tarih-saat adlı metin dosyası olarak yazılır, yanına sorunun görüntüsü (ya da ses kaydı) konur. Yalnız sınav dururken çalışır; çoktan seçmeli sınav bundan etkilenmez.")
             HelpRow("Yaka mikrofonuyla sorma: işaretliyken ana ekranda “Yaka mikrofonuyla sor ve açıkla” düğmesi de görünür. iPhone'un Lightning girişine takılı kablosuz mikrofonun (alıcı takılı, verici açık) sesi kullanılır: soruyu okuyun, bitince “Açıkla” deyin ya da ekrandaki “Bitti, açıkla” düğmesine basın (en çok 3 dakika). Sesiniz ve telefonun anladığı metin Gemini'ye gider. Bu sırada ses Bluetooth kulaklığın yalnız dinleme profiliyle çalar; iş bitince program sınavdaki düzene (kulaklığın mikrofonu) döner. Ses kulaklık yerine mikrofon alıcısına giderse ana ekrandaki ses çıkışı düğmesinden kulaklığı seçin. Kapalıyken (varsayılan) düğme görünmez ve Lightning mikrofon hiç kullanılmaz.")

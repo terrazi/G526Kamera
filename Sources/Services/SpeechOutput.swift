@@ -20,10 +20,57 @@ protocol AnswerSpeaking: AnyObject {
     /// Metni ÇALMADAN ses dosyasına çevirir (`fileBase`: uzantısız yol); yazılan dosya, olmazsa nil. Sınav sonundaki kısa tekrarın dosyaları
     /// böyle hazırlanır (bkz. `SessionViewModel.shortReviewFiles`); telefonun sesiyle, internetsiz
     func prepare(_ text: String, at fileBase: URL) async -> URL?
+    /// Gemini'den gelen metni (geniş açıklamanın bir parçası) cevap okuma hızıyla okur; kaydetmez (Ayarlar > Cevap okuma hızı)
+    func speakAnswer(_ text: String) async throws
 }
 
 extension AnswerSpeaking {
     func prepare(_ text: String, at fileBase: URL) async -> URL? { return nil }
+    func speakAnswer(_ text: String) async throws { try await speak(text, saveAs: nil) }
+}
+
+/// Cevap okuma hızı (kullanıcı isteği 2027-01-01: "gelen cevaplar için okuma hızını kullanıcı değiştirebilsin, gerekirse aşırı yavaş da dinleyebilmeli").
+/// Ayar yüzde olarak tutulur: %100 olağan hızdır (önceki sürümlerin hızı), %10 aşırı yavaş, %200 çok hızlı. Yalnız Gemini'den gelen cevaplara ve
+/// geniş açıklamaya uygulanır; programın kendi duyuruları (kameraya geçiliyor, hazırım…) olağan hızda kalır.
+enum AnswerRate {
+    static let range = 10...200
+    static let step = 10
+    static let normal = 100
+    /// Gemini sesiyle üretilen dosya ancak yarı hıza kadar yavaşlatılabilir (AVAudioPlayer sınırı): bundan yavaşta cevaplar telefonun sesiyle okunur
+    static let geminiVoiceMin = 50
+
+    static func clamp(_ percent: Int) -> Int {
+        return min(max(percent, range.lowerBound), range.upperBound)
+    }
+
+    /// Telefonun sesi (AVSpeechUtterance.rate): %100 = varsayılan hız (0,5); aşağısı doğrusal olarak yavaşlar (%10 = 0,05), yukarısı %200'de 0,75'e çıkar
+    static func utteranceRate(percent: Int) -> Float {
+        let p = Float(clamp(percent))
+        let normalRate = AVSpeechUtteranceDefaultSpeechRate
+        if p <= Float(normal) { return max(AVSpeechUtteranceMinimumSpeechRate, normalRate * p / Float(normal)) }
+        let top = AVSpeechUtteranceMaximumSpeechRate
+        return min(top, normalRate + (top - normalRate) * (p - Float(normal)) / Float(range.upperBound))
+    }
+
+    /// Kayıtlı ses dosyasının (Gemini sesi) çalma hızı: 0,5…2,0
+    static func playbackRate(percent: Int) -> Float {
+        return min(2, max(0.5, Float(clamp(percent)) / Float(normal)))
+    }
+
+    /// Ayarlar'daki yazı: "%40 (yavaş)"
+    static func label(_ percent: Int) -> String {
+        let p = clamp(percent)
+        let word: String
+        switch p {
+        case ..<40: word = "aşırı yavaş"
+        case ..<70: word = "yavaş"
+        case ..<100: word = "biraz yavaş"
+        case 100: word = "olağan"
+        case ...150: word = "hızlı"
+        default: word = "çok hızlı"
+        }
+        return "%\(p) (\(word))"
+    }
 }
 
 // MARK: - Dosyaya sentez
@@ -169,10 +216,20 @@ final class SpeechRenderer: SpeechSynthesizing {
     private let synthesizer = AVSpeechSynthesizer()
     private let delegate = SynthDelegate()
     private let voice: () -> AVSpeechSynthesisVoice?
+    /// Konuşma hızı (AVSpeechUtterance.rate); varsayılan olağan hız
+    private let rate: () -> Float
 
-    init(voice: @escaping () -> AVSpeechSynthesisVoice? = { SpeechVoiceChooser.voice(preferredID: "") }) {
+    init(voice: @escaping () -> AVSpeechSynthesisVoice? = { SpeechVoiceChooser.voice(preferredID: "") },
+         rate: @escaping () -> Float = { AVSpeechUtteranceDefaultSpeechRate }) {
         self.voice = voice
+        self.rate = rate
         synthesizer.delegate = delegate
+    }
+
+    /// Dosyaya yazma süresi sınırı: yavaş konuşma daha uzun ses demektir, sınır hızla orantılı uzar (en çok 5 dakika)
+    static func renderLimit(forRate rate: Float) -> TimeInterval {
+        let factor = max(0.1, Double(rate / AVSpeechUtteranceDefaultSpeechRate))
+        return min(300, max(SpeechRenderer.timeout, SpeechRenderer.timeout / factor))
     }
 
     func synthesize(_ text: String, to base: URL) async throws -> URL {
@@ -184,12 +241,15 @@ final class SpeechRenderer: SpeechSynthesizing {
         let sink = RenderSink(base: base)
         let utterance = AVSpeechUtterance(string: SpokenText.forVoice(text))
         utterance.voice = voice
+        let speed = rate()
+        utterance.rate = speed
+        let limit = SpeechRenderer.renderLimit(forRate: speed)
         delegate.attach(sink, to: utterance)
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
             sink.completion = { continuation.resume(with: $0) }
             synthesizer.write(utterance) { buffer in sink.handle(buffer) }
             Task {
-                try? await Task.sleep(nanoseconds: UInt64(SpeechRenderer.timeout * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
                 sink.fail(RenderError.timeout)
                 self.delegate.detach(utterance)
             }
@@ -207,6 +267,8 @@ final class SpeechRenderer: SpeechSynthesizing {
 final class AudioFilePlayer: NSObject, AudioFilePlaying, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     private var completion: (@MainActor (Bool) -> Void)?
+    /// Dosyanın çalma hızı (1: olduğu gibi). Gemini sesiyle üretilmiş cevap dosyaları cevap okuma hızıyla çalınır (bkz. `AnswerRate`)
+    var rateFor: (URL) -> Float = { _ in 1 }
 
     func play(_ url: URL, completion: @escaping @MainActor (Bool) -> Void) {
         stop()
@@ -214,6 +276,11 @@ final class AudioFilePlayer: NSObject, AudioFilePlaying, AVAudioPlayerDelegate {
             let player = try AVAudioPlayer(contentsOf: url)
             player.delegate = self
             player.volume = 1
+            let speed = rateFor(url)
+            if abs(speed - 1) > 0.01 {
+                player.enableRate = true   // hazırlamadan önce açılmalı
+                player.rate = min(2, max(0.5, speed))
+            }
             guard player.prepareToPlay(), player.play() else {
                 completion(false)
                 return
@@ -265,10 +332,11 @@ final class LiveSynth: NSObject, AVSpeechSynthesizerDelegate {
         synthesizer.delegate = self
     }
 
-    func speak(_ text: String, voice: AVSpeechSynthesisVoice?) async -> Bool {
+    func speak(_ text: String, voice: AVSpeechSynthesisVoice?, rate: Float = AVSpeechUtteranceDefaultSpeechRate) async -> Bool {
         stop()
         let utterance = AVSpeechUtterance(string: SpokenText.forVoice(text))
         utterance.voice = voice
+        utterance.rate = rate
         return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             current = utterance
             completion = { continuation.resume(returning: $0) }
@@ -314,15 +382,25 @@ final class HeadphoneSpeaker: AnswerSpeaking {
     private let isRouteSafe: () -> Bool
     private let engines: EngineChooser
     private let voice: () -> AVSpeechSynthesisVoice?
+    /// Cevap okuma hızıyla okuyan motorlar (geniş açıklama, sınav sonundaki kısa cevap dosyaları); nil: kısa anonsların motorları
+    private let answerEngines: (() -> [SpeechSynthesizing])?
+    /// Cevap okuma hızı (canlı konuşma yedeği için)
+    private let answerRate: () -> Float
     private var active: [SpeechSynthesizing] = []
     private var generation = 0
 
     init(isRouteSafe: @escaping () -> Bool,
          engines: @escaping EngineChooser,
-         voice: @escaping () -> AVSpeechSynthesisVoice? = { SpeechVoiceChooser.voice(preferredID: "") }) {
+         voice: @escaping () -> AVSpeechSynthesisVoice? = { SpeechVoiceChooser.voice(preferredID: "") },
+         answerEngines: (() -> [SpeechSynthesizing])? = nil,
+         answerRate: @escaping () -> Float = { AVSpeechUtteranceDefaultSpeechRate },
+         playbackRate: @escaping (URL) -> Float = { _ in 1 }) {
         self.isRouteSafe = isRouteSafe
         self.engines = engines
         self.voice = voice
+        self.answerEngines = answerEngines
+        self.answerRate = answerRate
+        player.rateFor = playbackRate
     }
 
     /// Tekrar modu aynı çalıcıyı kullanır
@@ -330,10 +408,19 @@ final class HeadphoneSpeaker: AnswerSpeaking {
 
     @discardableResult
     func speak(_ text: String, saveAs fileBase: URL?) async throws -> URL? {
+        return try await perform(text, saveAs: fileBase, chain: engines(fileBase != nil),
+                                 liveRate: fileBase != nil ? answerRate() : AVSpeechUtteranceDefaultSpeechRate)
+    }
+
+    func speakAnswer(_ text: String) async throws {
+        try await perform(text, saveAs: nil, chain: answerEngines?() ?? engines(false), liveRate: answerRate())
+    }
+
+    @discardableResult
+    private func perform(_ text: String, saveAs fileBase: URL?, chain: [SpeechSynthesizing], liveRate: Float) async throws -> URL? {
         stop()
         let mine = generation
         let target = fileBase ?? FileManager.default.temporaryDirectory.appendingPathComponent("anons-\(UUID().uuidString)")
-        let chain = engines(fileBase != nil)
         active = chain
         var rendered: URL?
         for engine in chain {
@@ -364,7 +451,7 @@ final class HeadphoneSpeaker: AnswerSpeaking {
             return fileBase == nil ? nil : url
         }
         // Hiçbir motor dosya üretemedi: cevap yine de okunsun diye canlı konuşma (dosya kaydedilmez)
-        let ok = await live.speak(text, voice: voice())
+        let ok = await live.speak(text, voice: voice(), rate: liveRate)
         guard ok else { throw mine == generation ? SpeakError.failed("Ses okunamadı.") : SpeakError.stopped }
         return nil
     }
@@ -376,9 +463,9 @@ final class HeadphoneSpeaker: AnswerSpeaking {
         active.forEach { $0.cancel() }
     }
 
-    /// Kısa anonsların motoruyla (telefonun sesi) dosya üretir; hiçbir şey çalmaz ve süren konuşmaya dokunmaz
+    /// Telefonun sesiyle, cevap okuma hızında dosya üretir (verilmediyse kısa anonsların motoru); hiçbir şey çalmaz ve süren konuşmaya dokunmaz
     func prepare(_ text: String, at fileBase: URL) async -> URL? {
-        for engine in engines(false) {
+        for engine in answerEngines?() ?? engines(false) {
             if let url = try? await engine.synthesize(text, to: fileBase) { return url }
         }
         return nil

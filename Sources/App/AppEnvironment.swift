@@ -47,12 +47,25 @@ final class AppEnvironment: ObservableObject {
         let listener = OnDeviceSpeechListener(recorder: recorder, wantsEnglish: { false })   // sesli sınav kaldırıldı: yardımcı İngilizce tanıyıcı çalıştırılmaz (yalnız Türkçe komut dinlenir)
         let phoneVoice = SpeechRenderer(voice: { SpeechVoiceChooser.voice(preferredID: settings.phoneVoiceID) })
         let geminiVoice = GeminiVoice(keys: { settings.usableGeminiProfiles.map { $0.key } })
+        // Cevap okuma hızı (Ayarlar; %100 olağan): cevaplar ve geniş açıklama bu hızla okunur, duyurular olağan hızda kalır
+        let answerVoice = SpeechRenderer(voice: { SpeechVoiceChooser.voice(preferredID: settings.phoneVoiceID) },
+                                         rate: { AnswerRate.utteranceRate(percent: settings.answerRatePercent) })
         let speaker = HeadphoneSpeaker(
             // Çıkış yalnız Bluetooth kulaklıksa çalınır (KURAL 1)
             isRouteSafe: { AudioRouting.verdict(route.snapshot()).headphonesOK },
-            // Kaydedilen cevaplar Gemini sesiyle (ayar açıksa), kısa anonslar hızlı olsun diye telefonun sesiyle
-            engines: { saving in saving && settings.geminiVoice ? [geminiVoice, phoneVoice] : [phoneVoice] },
-            voice: { SpeechVoiceChooser.voice(preferredID: settings.phoneVoiceID) })
+            // Kaydedilen cevaplar Gemini sesiyle (ayar açıksa), kısa anonslar hızlı olsun diye telefonun sesiyle. Gemini sesinin dosyası en çok yarı
+            // hıza yavaşlatılabilir: cevap okuma hızı bundan yavaşsa cevaplar telefonun sesiyle (o hızla) okunur
+            engines: { saving in
+                guard saving else { return [phoneVoice] }
+                return settings.geminiVoice && settings.answerRatePercent >= AnswerRate.geminiVoiceMin ? [geminiVoice, answerVoice] : [answerVoice]
+            },
+            voice: { SpeechVoiceChooser.voice(preferredID: settings.phoneVoiceID) },
+            answerEngines: { [answerVoice] },
+            answerRate: { AnswerRate.utteranceRate(percent: settings.answerRatePercent) },
+            // Gemini sesinin dosyaları (WAV) cevap okuma hızıyla çalınır; telefonun sesiyle üretilenler zaten o hızla üretilmiştir
+            playbackRate: { url in
+                url.pathExtension.lowercased() == "wav" ? AnswerRate.playbackRate(percent: settings.answerRatePercent) : 1
+            })
         let shortcuts = ShortcutRunner()
         let health = NetworkHealth()
         let journal = RunJournal()

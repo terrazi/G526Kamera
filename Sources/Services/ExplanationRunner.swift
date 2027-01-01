@@ -467,7 +467,7 @@ final class ExplanationRunner: ObservableObject {
             for (index, part) in parts.enumerated() {
                 guard !stopped else { return }
                 progress = rounds > 1 ? "\(round). okuma: \(index + 1)/\(parts.count)" : "Okunuyor: \(index + 1)/\(parts.count)"
-                guard await speak(part) else { return }
+                guard await speak(part, answer: true) else { return }
             }
         }
         progress = ""
@@ -475,11 +475,15 @@ final class ExplanationRunner: ObservableObject {
         if !stopped { lines.append("✓ Açıklama \(rounds > 1 ? "\(rounds) kez " : "")okundu.") }
     }
 
-    /// Okuma cümlesi; okunamazsa (kulaklık yok, durduruldu) false
-    private func speak(_ text: String) async -> Bool {
+    /// Okuma cümlesi; okunamazsa (kulaklık yok, durduruldu) false. `answer`: açıklamanın parçası, cevap okuma hızıyla okunur (Ayarlar)
+    private func speak(_ text: String, answer: Bool = false) async -> Bool {
         guard !stopped else { return false }
         do {
-            try await speaker.speak(text, saveAs: nil)
+            if answer {
+                try await speaker.speakAnswer(text)
+            } else {
+                try await speaker.speak(text, saveAs: nil)
+            }
             return !stopped
         } catch SpeakError.routeUnsafe {
             lines.append("✗ Bluetooth kulaklık bağlı değil: açıklama okunmadı (telefondan ses verilmez). Metin aşağıda ve dosyada.")
