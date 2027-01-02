@@ -90,7 +90,7 @@ enum RecognitionOptions {
 @MainActor
 enum ListenHints: Equatable {
     case dictation, choice, number, targets
-    /// Geniş açıklamada sesle sorulan soru: dikte ipuçları ve soruyu bitiren "Açıkla"
+    /// Geniş açıklamada sesle sorulan soru: dikte ipuçları, soruyu gönderen ("tamam", "açıkla") ve oturumu bitiren ("hepsi bitti") sözler
     case explanation
 
     private static let numberWords = [
@@ -116,7 +116,8 @@ enum ListenHints: Equatable {
         case .targets:
             return ["Tamam", "Cevapla", "Gönder", "ve", "Cevapları tekrarla", "Paragrafı iptal et", "Anlamadım", "Bir daha söyle"] + ListenHints.numberWords
         case .explanation:
-            return ["Açıkla", "Cevapla", "Gönder", "Soru", "Adana", "Bursa", "Ceyhan", "Denizli", "Erzurum"] + ListenHints.numberWords
+            return ["Açıkla", "Cevapla", "Cevap ver", "Gönder", "Tamam", "Tamamlandı", "Bu kadar", "Bitti", "Hepsi bitti", "Hepsi tamamlandı",
+                    "Hepsi bu kadardı", "Soru", "Adana", "Bursa", "Ceyhan", "Denizli", "Erzurum"] + ListenHints.numberWords
         }
     }
 }

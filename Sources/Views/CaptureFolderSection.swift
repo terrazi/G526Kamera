@@ -18,7 +18,7 @@ struct CaptureFolderSection: View {
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.trailing)
             }
-            Text("Çekilen sorular telefonda saklanır; kendiliğinden silinmez. Dosyalar uygulamasında Bu iPhone'da > Sesli Kontrol > Cekimler klasöründe görünür.")
+            Text("Çekilen sorular telefonda saklanır; kendiliğinden silinmez. Dosyalar uygulamasında Bu iPhone'da > Sesli Kontrol-Mikrofonlu > Cekimler klasöründe görünür.")
                 .font(.footnote)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

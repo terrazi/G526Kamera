@@ -9,7 +9,7 @@ import Foundation
 @available(iOS 16.0, *)
 struct ReopenQuestionIntent: AppIntent {
     static var title: LocalizedStringResource = "Yeniden açılsın mı"
-    static var description = IntentDescription("Sesli Kontrol bilerek kapatıldıysa ya da bir kestirme için ayrıldıysa Hayır, başka her kapanmada Evet döner. Otomasyonda: Evet ise Sesli Kontrol'ü aç.")
+    static var description = IntentDescription("Sesli Kontrol-Mikrofonlu bilerek kapatıldıysa ya da bir kestirme için ayrıldıysa Hayır, başka her kapanmada Evet döner. Otomasyonda: Evet ise Sesli Kontrol-Mikrofonlu uygulamasını aç.")
     static var openAppWhenRun: Bool = false
 
     @MainActor

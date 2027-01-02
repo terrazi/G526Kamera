@@ -29,7 +29,8 @@ final class ExplanationTests: XCTestCase {
         var total: TimeInterval = 0
     }
 
-    private func rig(busy: Bool = false, key: Bool = true, stayOnWifi: Bool = false, pauses: PauseLog = PauseLog()) -> Rig {
+    private func rig(busy: Bool = false, key: Bool = true, stayOnWifi: Bool = false, pauses: PauseLog = PauseLog(),
+                     screen: ScreenKeeping? = nil) -> Rig {
         let defaults = UserDefaults(suiteName: "g526.testler.\(UUID().uuidString)")!
         let settings = AppSettings(defaults: defaults)
         let cameraSettings = CameraSettings(defaults: defaults)
@@ -37,6 +38,7 @@ final class ExplanationTests: XCTestCase {
         cameraSettings.stayOnWifi = stayOnWifi
         settings.internetShortcut = "Hücresele_Gec"
         settings.gapNarration = false
+        settings.explanationWaitNotice = 0
         let camera = FakeCamera()
         let shortcuts = FakeShortcuts()
         let health = FakeHealth()
@@ -49,7 +51,7 @@ final class ExplanationTests: XCTestCase {
         let scheduler = ManualScheduler()
         let runner = ExplanationRunner(camera: camera, shortcuts: shortcuts, health: health, settings: settings, cameraSettings: cameraSettings,
                                        explaining: explaining, speaker: speaker, route: route, listener: listener, recorder: recorder,
-                                       store: store, scheduler: scheduler, busyElsewhere: { busy }, keyReady: { key },
+                                       store: store, scheduler: scheduler, busyElsewhere: { busy }, screen: screen, keyReady: { key },
                                        sleep: { seconds in pauses.total += seconds }, now: { ExplanationTests.date })
         return Rig(runner: runner, camera: camera, shortcuts: shortcuts, health: health, settings: settings, cameraSettings: cameraSettings,
                    explaining: explaining, speaker: speaker, route: route, listener: listener, recorder: recorder, store: store,
@@ -144,6 +146,31 @@ final class ExplanationTests: XCTestCase {
         XCTAssertEqual(ExplanationRunner.questionText("Fotosentez nedir Cevapla."), "Fotosentez nedir")
         XCTAssertEqual(ExplanationRunner.questionText("Tanzimat Fermanı gönder"), "Tanzimat Fermanı")
         XCTAssertEqual(ExplanationRunner.questionText("Açıklama nedir"), "Açıklama nedir", "Yalnız son sözcük tetikleyicidir")
+    }
+
+    func testSendAndFinishPhrasesAreRecognizedAtTheEnd() {
+        func check(_ text: String, _ command: ExplanationCommand?, _ question: String = "", line: UInt = #line) {
+            let match = ExplanationPhrases.match(text)
+            XCTAssertEqual(match?.command, command, text, line: line)
+            if command != nil { XCTAssertEqual(match?.question, question, text, line: line) }
+        }
+        check("Osmanlı Devleti nasıl kuruldu tamam", .send, "Osmanlı Devleti nasıl kuruldu")
+        check("Fotosentez nedir. Tamamlandı.", .send, "Fotosentez nedir.")
+        check("Tanzimat Fermanı bu kadar", .send, "Tanzimat Fermanı")
+        check("Tanzimat Fermanı bu kadar dı", .send, "Tanzimat Fermanı")
+        check("Mitoz bölünme bitti", .send, "Mitoz bölünme")
+        check("Enflasyon nedir cevap ver", .send, "Enflasyon nedir")
+        check("Enflasyon nedir tamam açıkla", .send, "Enflasyon nedir")
+        check("Tamamdır", .send, "")
+        check("hepsi bitti", .finish, "")
+        check("HEPSİ TAMAMLANDI", .finish, "")
+        check("hepsi bu kadardı", .finish, "")
+        check("hepsi bu kadar dı", .finish, "")
+        check("Sorular bitti.", .finish, "")
+        check("Kuvvetler ayrılığı nedir tamam hepsi bitti", .finish, "Kuvvetler ayrılığı nedir")
+        check("Savaş bitti ve barış yapıldı", nil)
+        check("Açıklama nedir", nil)
+        check("", nil)
     }
 
     func testTheFileNamesTheSourceModelAndSpokenQuestion() {
@@ -406,7 +433,18 @@ final class ExplanationTests: XCTestCase {
         XCTAssertFalse(r.runner.running)
     }
 
-    // MARK: Yaka mikrofonuyla
+    // MARK: Yaka mikrofonuyla (sürekli oturum)
+
+    /// Sesli oturumda söz söylenir ve komuttan sonra susulur (komut 1,5 sn susunca geçerli olur)
+    private func speakAndPause(_ r: Rig, _ text: String) {
+        r.listener.say(text)
+        r.scheduler.advance(by: ExplanationRunner.commandSettleSeconds + 0.1)
+    }
+
+    /// n. dinlemenin başlamasını bekler
+    private func waitForListening(_ r: Rig, start: Int) async {
+        await waitUntil { r.runner.stage == .listening && r.listener.isRunning && r.listener.startCalls == start }
+    }
 
     func testVoiceAskingIsOffByDefault() async {
         let r = rig()
@@ -417,28 +455,85 @@ final class ExplanationTests: XCTestCase {
         XCTAssertTrue(r.runner.lines.first?.hasPrefix("Sesle sorma kapalı") ?? false, "\(r.runner.lines)")
     }
 
-    func testTheSpokenQuestionEndsWithAciklaAndIsSentWithTheRecording() async throws {
+    func testEachQuestionIsExplainedThenANewOneIsAwaitedUntilHepsiBitti() async throws {
         let r = rig()
         r.settings.explainByVoice = true
-        r.explaining.results = [.success(FakeExplaining.reply("Osmanlı Devleti 1299'da kuruldu.", model: "gemini-x"))]
+        r.explaining.results = [.success(FakeExplaining.reply("Osmanlı Devleti 1299'da kuruldu.", model: "gemini-x")),
+                                .success(FakeExplaining.reply("Fotosentez ışıkla besin üretimidir."))]
         let task = Task { await r.runner.runVoice() }
-        await waitUntil { r.runner.stage == .listening && r.listener.isRunning }
-        r.listener.say("Osmanlı Devleti nasıl kuruldu açıkla")
+        await waitForListening(r, start: 1)
+        speakAndPause(r, "Osmanlı Devleti nasıl kuruldu tamam")
+        await waitForListening(r, start: 2)
+        XCTAssertEqual(r.runner.liveText, "", "Her soru temiz başlar")
+        speakAndPause(r, "Fotosentez nedir bu kadar")
+        await waitForListening(r, start: 3)
+        speakAndPause(r, "hepsi bitti")
         await task.value
-        XCTAssertEqual(r.route.externalModes, [true, false], "Lightning mikrofon yalnız soru sorulurken kullanılır; sonra sınavdaki düzene dönülür")
-        XCTAssertEqual(r.listener.startedHints, [.explanation])
-        XCTAssertEqual(r.recorder.resetCalls, 1)
+
+        XCTAssertEqual(r.explaining.voiceCalls.map { $0.dictation }, ["Osmanlı Devleti nasıl kuruldu", "Fotosentez nedir"])
+        XCTAssertEqual(r.explaining.voiceCalls.first?.audio, Data([1, 2, 3, 4]))
+        let countdown = [ExplanationSay.nextQuestion] + ExplanationSay.countdown
+        XCTAssertEqual(r.speaker.spoken,
+                       [ExplanationSay.voiceStart, ExplanationSay.voiceTaken, "Osmanlı Devleti 1299'da kuruldu.", ExplanationSay.done] + countdown
+                       + [ExplanationSay.voiceTaken, "Fotosentez ışıkla besin üretimidir.", ExplanationSay.done] + countdown
+                       + [ExplanationSay.sessionEnd])
+        XCTAssertEqual(r.route.externalModes, [true, false], "Lightning mikrofon oturum boyunca kullanılır; sonra sınavdaki düzene dönülür")
+        XCTAssertEqual(r.listener.startedHints, [.explanation, .explanation, .explanation])
+        XCTAssertEqual(r.recorder.resetCalls, 3, "Her soru için kayıt baştan başlar")
         XCTAssertFalse(r.listener.isRunning)
-        let call = try XCTUnwrap(r.explaining.voiceCalls.first)
-        XCTAssertEqual(call.dictation, "Osmanlı Devleti nasıl kuruldu")
-        XCTAssertEqual(call.audio, Data([1, 2, 3, 4]))
         XCTAssertEqual(r.shortcuts.runs, [], "Sesle sormada kameraya geçilmez")
-        XCTAssertEqual(r.speaker.spoken, [ExplanationSay.voiceStart, ExplanationSay.voiceTaken, "Osmanlı Devleti 1299'da kuruldu.", ExplanationSay.done])
-        let record = try XCTUnwrap(r.store.records.first)
-        XCTAssertEqual(record.source, .voice)
-        XCTAssertEqual(record.dictation, "Osmanlı Devleti nasıl kuruldu")
-        XCTAssertEqual(record.audio, Data([1, 2, 3, 4]))
-        XCTAssertNil(record.visual)
+        XCTAssertEqual(r.store.records.count, 2)
+        XCTAssertEqual(r.store.records.first?.source, .voice)
+        XCTAssertEqual(r.store.records.first?.dictation, "Osmanlı Devleti nasıl kuruldu")
+        XCTAssertNil(r.store.records.first?.visual)
+        XCTAssertTrue(r.runner.lines.contains("✓ Oturum bitti: 2 soru açıklandı."), "\(r.runner.lines)")
+        XCTAssertFalse(r.runner.running)
+    }
+
+    func testTheCommandOnlyCountsWhenTheSpeakerPausesAfterIt() async {
+        let r = rig()
+        r.settings.explainByVoice = true
+        r.explaining.results = [.success(FakeExplaining.reply("Açıklama."))]
+        let task = Task { await r.runner.runVoice() }
+        await waitForListening(r, start: 1)
+        r.listener.say("Birinci Dünya Savaşı bitti")
+        r.scheduler.advance(by: 0.5)
+        r.listener.say("Birinci Dünya Savaşı bitti ve hangi antlaşmalar imzalandı")
+        r.scheduler.advance(by: 5)
+        XCTAssertTrue(r.explaining.voiceCalls.isEmpty, "Soru sürerken ortadaki “bitti” göndermez")
+        XCTAssertEqual(r.runner.stage, .listening)
+        speakAndPause(r, "Birinci Dünya Savaşı bitti ve hangi antlaşmalar imzalandı tamam")
+        await waitForListening(r, start: 2)
+        XCTAssertEqual(r.explaining.voiceCalls.first?.dictation, "Birinci Dünya Savaşı bitti ve hangi antlaşmalar imzalandı")
+        r.runner.stop()
+        await task.value
+    }
+
+    func testAQuestionBeforeHepsiBittiIsExplainedAndTheSessionEnds() async {
+        let r = rig()
+        r.settings.explainByVoice = true
+        r.explaining.results = [.success(FakeExplaining.reply("Evreler: ışığa bağımlı ve bağımsız."))]
+        let task = Task { await r.runner.runVoice() }
+        await waitForListening(r, start: 1)
+        speakAndPause(r, "Fotosentezin evreleri nelerdir hepsi bitti")
+        await task.value
+        XCTAssertEqual(r.explaining.voiceCalls.first?.dictation, "Fotosentezin evreleri nelerdir")
+        XCTAssertEqual(r.speaker.spoken.last, ExplanationSay.sessionEnd)
+        XCTAssertFalse(r.speaker.spoken.contains(ExplanationSay.nextQuestion), "Bitirme sözünden sonra yeni soru beklenmez")
+        XCTAssertEqual(r.listener.startCalls, 1)
+    }
+
+    func testACommandWithoutAQuestionAsksForTheQuestionAgain() async {
+        let r = rig()
+        r.settings.explainByVoice = true
+        let task = Task { await r.runner.runVoice() }
+        await waitForListening(r, start: 1)
+        speakAndPause(r, "Tamam")
+        await waitForListening(r, start: 2)
+        XCTAssertTrue(r.explaining.voiceCalls.isEmpty)
+        XCTAssertEqual(r.speaker.spoken.last, ExplanationSay.noQuestion)
+        r.runner.stop()
+        await task.value
     }
 
     func testTheFinishButtonSendsWhatWasRead() async throws {
@@ -446,12 +541,38 @@ final class ExplanationTests: XCTestCase {
         r.settings.explainByVoice = true
         r.explaining.results = [.success(FakeExplaining.reply("Açıklama."))]
         let task = Task { await r.runner.runVoice() }
-        await waitUntil { r.runner.stage == .listening && r.listener.isRunning }
+        await waitForListening(r, start: 1)
         r.listener.say("Fotosentez nedir")
         XCTAssertEqual(r.runner.liveText, "Fotosentez nedir")
         r.runner.finishVoice()
-        await task.value
+        await waitForListening(r, start: 2)
         XCTAssertEqual(r.explaining.voiceCalls.first?.dictation, "Fotosentez nedir")
+        r.runner.stop()
+        await task.value
+    }
+
+    func testTheScheduledSessionStartsWithoutTheVoiceButtonSetting() async {
+        let r = rig()
+        XCTAssertFalse(r.settings.explainByVoice)
+        let task = Task { await r.runner.runVoice(auto: true) }
+        await waitForListening(r, start: 1)
+        XCTAssertEqual(r.speaker.spoken.first, ExplanationSay.scheduledStart)
+        XCTAssertEqual(r.route.externalModes, [true])
+        r.runner.stop()
+        await task.value
+        XCTAssertEqual(r.route.externalModes, [true, false])
+    }
+
+    func testTheScreenStaysOnDuringTheSession() async {
+        let screen = FakeScreen()
+        let r = rig(screen: screen)
+        r.settings.explainByVoice = true
+        let task = Task { await r.runner.runVoice() }
+        await waitForListening(r, start: 1)
+        XCTAssertEqual(screen.states, [true])
+        r.runner.stop()
+        await task.value
+        XCTAssertEqual(screen.states, [true, false])
     }
 
     func testWithoutTheLightningMicNothingIsRecorded() async {
@@ -475,17 +596,60 @@ final class ExplanationTests: XCTestCase {
         XCTAssertEqual(r.route.externalModes, [true, false])
     }
 
-    func testSilenceCancelsTheQuestion() async {
+    func testSilenceRenewsTheConnectionsAfterTenTenThenEveryFiveMinutes() async {
         let r = rig()
         r.settings.explainByVoice = true
-        r.recorder.data = nil
         let task = Task { await r.runner.runVoice() }
-        await waitUntil { r.runner.stage == .listening && r.listener.isRunning }
-        r.scheduler.advance(by: ExplanationRunner.voiceSilenceSeconds + 1)
-        await task.value
+        await waitForListening(r, start: 1)
+        r.scheduler.advance(by: ExplanationRunner.quietFirstSeconds - 1)
+        XCTAssertEqual(r.listener.startCalls, 1, "10 dakika dolmadan yenilenmez")
+        r.scheduler.advance(by: 2)
+        await waitForListening(r, start: 2)
+        XCTAssertEqual(r.route.externalModes, [true, false, true], "Ses oturumu baştan kurulur")
+        XCTAssertEqual(r.speaker.spoken.last, ExplanationSay.reconnected)
+        XCTAssertTrue(r.runner.lines.contains { $0.hasPrefix("10 dakikadır ses gelmedi") }, "\(r.runner.lines)")
+
+        r.scheduler.advance(by: ExplanationRunner.quietFirstSeconds - 1)
+        XCTAssertEqual(r.listener.startCalls, 2, "İkinci yenileme de 10 dakika sonra")
+        r.scheduler.advance(by: 2)
+        await waitForListening(r, start: 3)
+
+        r.scheduler.advance(by: ExplanationRunner.quietLaterSeconds - 1)
+        XCTAssertEqual(r.listener.startCalls, 3)
+        r.scheduler.advance(by: 2)
+        await waitForListening(r, start: 4)
+        r.scheduler.advance(by: ExplanationRunner.quietLaterSeconds + 1)
+        await waitForListening(r, start: 5)
+        XCTAssertEqual(r.speaker.spoken.filter { $0 == ExplanationSay.reconnected }.count, 4)
         XCTAssertTrue(r.explaining.voiceCalls.isEmpty)
-        XCTAssertEqual(r.speaker.spoken.last, ExplanationSay.noSound)
-        XCTAssertEqual(r.route.externalModes, [true, false])
+        XCTAssertTrue(r.runner.running, "Sessizlik oturumu bitirmez")
+
+        // Söz gelince sayaç sıfırlanır: sonraki sessizlikte yine 10 dakika beklenir
+        r.explaining.results = [.success(FakeExplaining.reply("Açıklama."))]
+        speakAndPause(r, "Enflasyon nedir tamam")
+        await waitForListening(r, start: 6)
+        r.scheduler.advance(by: ExplanationRunner.quietLaterSeconds + 1)
+        XCTAssertEqual(r.listener.startCalls, 6, "Sorudan sonra yine 10 dakika")
+        r.runner.stop()
+        await task.value
+        XCTAssertEqual(r.route.externalModes.last, false)
+    }
+
+    func testReconnectionWaitsUntilTheMicComesBack() async {
+        let r = rig()
+        r.settings.explainByVoice = true
+        let task = Task { await r.runner.runVoice() }
+        await waitForListening(r, start: 1)
+        r.route.externalMic = false
+        r.scheduler.advance(by: ExplanationRunner.quietFirstSeconds + 1)
+        await waitUntil { r.runner.lines.contains { $0.hasPrefix("✗ Ses bağlantısı yok") } }
+        XCTAssertEqual(r.runner.stage, .reconnecting)
+        XCTAssertEqual(r.listener.startCalls, 1)
+        r.route.externalMic = true
+        await waitForListening(r, start: 2)
+        XCTAssertEqual(r.speaker.spoken.last, ExplanationSay.reconnected)
+        r.runner.stop()
+        await task.value
     }
 
     func testAtTheTimeLimitWhatWasReadIsSent() async {
@@ -493,19 +657,73 @@ final class ExplanationTests: XCTestCase {
         r.settings.explainByVoice = true
         r.explaining.results = [.success(FakeExplaining.reply("Açıklama."))]
         let task = Task { await r.runner.runVoice() }
-        await waitUntil { r.runner.stage == .listening && r.listener.isRunning }
+        await waitForListening(r, start: 1)
         r.listener.say("Çok uzun bir soru metni")
         r.scheduler.advance(by: ExplanationRunner.voiceMaxSeconds + 1)
-        await task.value
+        await waitForListening(r, start: 2)
         XCTAssertEqual(r.explaining.voiceCalls.first?.dictation, "Çok uzun bir soru metni")
         XCTAssertTrue(r.runner.lines.contains { $0.hasPrefix("Süre doldu") }, "\(r.runner.lines)")
+        r.runner.stop()
+        await task.value
+    }
+
+    func testAtTheTimeLimitASingleNoiseWordIsNotSent() async {
+        let r = rig()
+        r.settings.explainByVoice = true
+        let task = Task { await r.runner.runVoice() }
+        await waitForListening(r, start: 1)
+        r.listener.say("ııı")
+        r.scheduler.advance(by: ExplanationRunner.voiceMaxSeconds + 1)
+        await waitForListening(r, start: 2)
+        XCTAssertTrue(r.explaining.voiceCalls.isEmpty)
+        XCTAssertTrue(r.runner.lines.contains("Yalnız gürültü duyuldu; gönderilmedi."), "\(r.runner.lines)")
+        r.runner.stop()
+        await task.value
+    }
+
+    func testTheWaitNoticeIsSaidAtTheChosenInterval() async {
+        let r = rig()
+        r.settings.explainByVoice = true
+        r.settings.explanationWaitNotice = 10
+        r.explaining.hold = true
+        r.explaining.results = [.success(FakeExplaining.reply("Açıklama."))]
+        let task = Task { await r.runner.runVoice() }
+        await waitForListening(r, start: 1)
+        speakAndPause(r, "Enflasyon nedir tamam")
+        await waitUntil { r.runner.stage == .waiting && r.explaining.voiceCalls.count == 1 }
+        r.scheduler.advance(by: 9)
+        XCTAssertFalse(r.speaker.spoken.contains(ExplanationSay.preparing))
+        r.scheduler.advance(by: 2)
+        await waitUntil { r.speaker.spoken.filter { $0 == ExplanationSay.preparing }.count == 1 }
+        r.scheduler.advance(by: 10)
+        await waitUntil { r.speaker.spoken.filter { $0 == ExplanationSay.preparing }.count == 2 }
+        XCTAssertEqual(r.speaker.spoken.filter { $0 == ExplanationSay.preparing }.count, 2)
+        r.explaining.release()
+        await waitForListening(r, start: 2)
+        r.runner.stop()
+        await task.value
+    }
+
+    func testWithTheWaitNoticeOffNothingIsSaidWhileWaiting() async {
+        let r = rig()
+        r.settings.explainByVoice = true
+        r.explaining.hold = true
+        r.explaining.results = [.success(FakeExplaining.reply("Açıklama."))]
+        let task = Task { await r.runner.runVoice() }
+        await waitForListening(r, start: 1)
+        speakAndPause(r, "Enflasyon nedir tamam")
+        await waitUntil { r.runner.stage == .waiting && r.explaining.voiceCalls.count == 1 }
+        r.scheduler.advance(by: 120)
+        XCTAssertFalse(r.speaker.spoken.contains(ExplanationSay.preparing))
+        r.runner.stop()
+        await task.value
     }
 
     func testStopWhileListeningSendsNothing() async {
         let r = rig()
         r.settings.explainByVoice = true
         let task = Task { await r.runner.runVoice() }
-        await waitUntil { r.runner.stage == .listening && r.listener.isRunning }
+        await waitForListening(r, start: 1)
         r.listener.say("Yarım kalan soru")
         r.runner.stop()
         await task.value
@@ -513,6 +731,24 @@ final class ExplanationTests: XCTestCase {
         XCTAssertFalse(r.listener.isRunning)
         XCTAssertEqual(r.route.externalModes, [true, false])
         XCTAssertFalse(r.runner.running)
+        XCTAssertFalse(r.speaker.spoken.contains(ExplanationSay.sessionEnd))
+    }
+
+    func testTheScheduleSettingsArePersisted() {
+        let defaults = UserDefaults(suiteName: "g526.testler.\(UUID().uuidString)")!
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertEqual(settings.scheduledSection, .exam, "Önceki sürümlerdeki gibi saat gelince sınav başlar")
+        XCTAssertEqual(settings.explanationWaitNotice, 10)
+        settings.scheduledSection = .explanation
+        settings.explanationWaitNotice = 99
+        XCTAssertEqual(settings.explanationWaitNotice, 60)
+        settings.explanationWaitNotice = 7
+        XCTAssertEqual(settings.explanationWaitNotice, 5)
+        settings.explanationWaitNotice = 0
+        let again = AppSettings(defaults: defaults)
+        XCTAssertEqual(again.scheduledSection, .explanation)
+        XCTAssertEqual(again.explanationWaitNotice, 0)
+        XCTAssertEqual(ScheduledSection.explanation.title, "Yaka mikrofonuyla açıklama")
     }
 
     func testTheSettingsArePersistedAndClamped() {

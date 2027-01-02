@@ -68,10 +68,13 @@ final class FileExplanationStore: ExplanationStoring {
 ///
 /// Kamerayla: sınavdaki gibi kameraya geçilir ("Bağlantılar hep açık"ta kestirme çalışmaz), soru sesle konumlandırılarak çekilir, internete
 /// dönülür ve çekim Gemini'ye "en geniş ve kapsamlı biçimde açıkla" isteğiyle gider.
-/// Sesle (Ayarlar > Geniş açıklama > "Soruyu yaka mikrofonuyla da sorabileyim" açıkken): ses oturumu geçici olarak Bluetooth'un yalnız çıkış profiline
-/// (A2DP) alınır ve giriş Lightning girişine takılı kablosuz mikrofona sabitlenir (kulaklığın görüşme profili Lightning mikrofonla birlikte
-/// kullanılamıyordu: ses iPhone'a düşüyordu). Soru okunur, sonunda "Açıkla" denir ya da "Bitti, açıkla"ya basılır; ses kaydı ve dikte metni gider.
-/// İş bitince ses oturumu sınavdaki düzene (kulaklık mikrofonu) döner.
+/// Sesle (Ayarlar > Geniş açıklama > "Soruyu yaka mikrofonuyla da sorabileyim" açıkken ya da zamanlamada "Yaka mikrofonuyla açıklama" seçiliyken):
+/// ses oturumu Bluetooth'un yalnız çıkış profiline (A2DP) alınır ve giriş Lightning girişine takılı kablosuz mikrofona sabitlenir (kulaklığın
+/// görüşme profili Lightning mikrofonla birlikte kullanılamıyordu: ses iPhone'a düşüyordu). Sürekli oturumdur (kullanıcı isteği 2027-01-02):
+/// soru okunur, sonunda "tamam", "bu kadar", "bitti", "açıkla" gibi bir söz söylenir (ya da "Bitti, açıkla"ya basılır) ve ses kaydıyla dikte
+/// metni gider; beklerken Ayarlar'daki aralıkla "Cevap bekleniyor" denir; açıklama okunur; "Yeni soru bekleniyor. Dört, üç, iki, bir" denip yeni
+/// soru dinlenir. "Hepsi bitti", "hepsi bu kadardı" gibi bir söz ya da "Durdur" oturumu bitirir. 10 dakika hiç ses gelmezse bağlantılar yenilenir
+/// ("Yeniden bağlanıldı…"); yine 10 dakika ses gelmezse bir daha, sonra 5 dakikada bir. İş bitince ses oturumu sınavdaki düzene döner.
 /// Açıklama kulaklıktan Ayarlar'da seçilen sayıda okunur (paragraf paragraf; "Durdur" hemen susturur) ve kayıt klasörüne yazılır.
 @MainActor
 final class ExplanationRunner: ObservableObject {
@@ -87,16 +90,29 @@ final class ExplanationRunner: ObservableObject {
         case waiting
         /// Açıklama kulaklıktan okunuyor
         case reading
+        /// "Yeni soru bekleniyor. Dört, üç, iki, bir"
+        case countdown
+        /// Uzun sessizlikten ya da dinleme kopmasından sonra bağlantılar yenileniyor
+        case reconnecting
     }
 
-    /// Sesle sorulan soruyu bitiren olay
+    /// Sesle sorulan bir soruyu bitiren olay
     enum VoiceEnd: Equatable {
+        /// Gönderme sözü ("tamam", "açıkla"…)
         case trigger
+        /// "Bitti, açıkla" düğmesi
         case button
+        /// Oturumu bitirme sözü ("hepsi bitti"…)
+        case finish
+        /// Konuşma başladıktan sonra süre doldu
         case timeout
-        case silence
+        /// Uzun süre hiç söz duyulmadı: bağlantılar yenilenir
+        case quiet
         case stopped
+        /// Dinleme koptu (bağlantılar yenilenip sürer)
         case failure(String)
+        /// Türkçe çevrimdışı tanıma bu telefonda hiç çalışmıyor: oturum biter
+        case broken(String)
     }
 
     @Published private(set) var running = false
@@ -113,12 +129,28 @@ final class ExplanationRunner: ObservableObject {
     /// Okuma ilerlemesi ("1. okuma: 3/12")
     @Published private(set) var progress = ""
 
-    /// Sesle sorulan soru en çok bu kadar sürer (ses kaydı da bu kadarını tutar: `PCMRecorder.maxSeconds`)
+    /// Sesle sorulan soru, ilk söz duyulduktan sonra en çok bu kadar sürer (ses kaydı da bu kadarını tutar: `PCMRecorder.maxSeconds`)
     static let voiceMaxSeconds: TimeInterval = PCMRecorder.maxSeconds
-    /// Dinleme başladıktan sonra bu kadar sürede hiçbir söz duyulmazsa vazgeçilir
-    static let voiceSilenceSeconds: TimeInterval = 60
-    /// Gemini beklenirken "Açıklama hazırlanıyor" en sık bu aralıkla söylenir (Ayarlar > boşluk bilgisi açıksa)
-    static let waitNarrationMin: TimeInterval = 20
+    /// Hiç söz duyulmazsa bağlantılar önce bu aralıkla (iki kez) yenilenir (kullanıcı isteği 2027-01-02: 10 dakika)
+    static let quietFirstSeconds: TimeInterval = 600
+    /// İki yenilemeden sonra ses yine gelmezse bu aralıkla yenilenir (5 dakika)
+    static let quietLaterSeconds: TimeInterval = 300
+    static let quietLongResets = 2
+    /// Komut sözünden sonra bu kadar susulursa gönderilir (soru "… savaş bitti ve" diye sürerse gönderilmez)
+    static let commandSettleSeconds: TimeInterval = 1.5
+    /// Ses bağlantısı (Lightning mikrofon, Bluetooth kulaklık) gelmezse bu aralıkla yeniden denenir
+    static let reconnectRetrySeconds: TimeInterval = 10
+    /// Dinleme kopunca yeniden kurmadan önce beklenir; üst üste kopmada daha uzun
+    static let failureRetrySeconds: TimeInterval = 5
+    static let failureRetryLongSeconds: TimeInterval = 60
+    /// Süre dolduğunda bundan az sözcük anlaşıldıysa gürültü sayılır, gönderilmez
+    static let noiseWords = 2
+    /// Oturumu bitirme sözünden önce en az bu kadar sözcük varsa o soru da açıklanır
+    static let finishQuestionWords = 3
+    /// Geri sayımda sayılar arası ek bekleme
+    static let countdownGap: TimeInterval = 0.35
+    /// Ekranda tutulan en çok durum satırı (uzun oturum)
+    static let maxLines = 40
     /// İnternetin gelmesi için en çok bu kadar yoklanır (2 sn arayla)
     static let internetPolls = 15
     static let stayInternetPolls = 3
@@ -140,6 +172,8 @@ final class ExplanationRunner: ObservableObject {
     private let scheduler: Scheduling
     /// Sınav sürüyor ya da kamera denemesi yapılıyor: bu sırada açıklama başlatılmaz
     private let busyElsewhere: () -> Bool
+    /// Sesli oturum sürerken ekran kararmasın (kilitliyken kestirme çalışmaz)
+    private let screen: ScreenKeeping?
     /// Kullanılabilir Gemini anahtarı var mı (nil: Ayarlar'daki profillere bakılır; sınamalar verir)
     private let keyReady: (() -> Bool)?
     private let sleep: (TimeInterval) async -> Void
@@ -151,6 +185,9 @@ final class ExplanationRunner: ObservableObject {
     private var pendingVoiceEnd: VoiceEnd?
     private var transcript = TranscriptAccumulator()
     private var voiceTimers: [ScheduledTask] = []
+    private var commandTimer: ScheduledTask?
+    /// Bu soruda söz duyuldu mu (sessizlik sayacı durur, soru süresi başlar)
+    private var heardSpeech = false
     private var narrationTimer: ScheduledTask?
     private var guidanceSpeaking = false
     private var listenerRestartCount = 0
@@ -158,7 +195,8 @@ final class ExplanationRunner: ObservableObject {
 
     init(camera: CameraCapturing, shortcuts: ShortcutRunning, health: HealthChecking, settings: AppSettings, cameraSettings: CameraSettings,
          explaining: Explaining, speaker: AnswerSpeaking, route: AudioRouteProviding, listener: SpeechListening, recorder: QuestionRecording,
-         store: ExplanationStoring, scheduler: Scheduling, busyElsewhere: @escaping () -> Bool, keyReady: (() -> Bool)? = nil,
+         store: ExplanationStoring, scheduler: Scheduling, busyElsewhere: @escaping () -> Bool, screen: ScreenKeeping? = nil,
+         keyReady: (() -> Bool)? = nil,
          sleep: @escaping (TimeInterval) async -> Void = { seconds in
              try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
          },
@@ -176,6 +214,7 @@ final class ExplanationRunner: ObservableObject {
         self.store = store
         self.scheduler = scheduler
         self.busyElsewhere = busyElsewhere
+        self.screen = screen
         self.keyReady = keyReady
         self.sleep = sleep
         self.now = now
@@ -243,11 +282,12 @@ final class ExplanationRunner: ObservableObject {
         }
     }
 
-    /// "Yaka mikrofonuyla sor ve açıkla" (Ayarlar'da açıksa görünür)
-    func runVoice() async {
+    /// "Yaka mikrofonuyla sor ve açıkla" (Ayarlar'da açıksa görünür) ya da zamanlama (`auto`: Ayarlar > Başlama saati > açılacak bölüm
+    /// "Yaka mikrofonuyla açıklama"; düğmenin ayarı gerekmez). Sürekli oturum: bkz. sınıf açıklaması.
+    func runVoice(auto: Bool = false) async {
         guard begin() else { return }
         defer { end() }
-        guard settings.explainByVoice else {
+        guard auto || settings.explainByVoice else {
             lines.append("Sesle sorma kapalı: Ayarlar > Geniş açıklama'dan açın.")
             return
         }
@@ -264,73 +304,176 @@ final class ExplanationRunner: ObservableObject {
             lines.append("✗ Ses çıkışı Bluetooth kulaklık değil: " + verdict.hint)
             return
         }
-        await say(ExplanationSay.voiceStart)
-        guard !stopped else { return }
+        screen?.keepAwake(true)
+        defer { screen?.keepAwake(false) }
+        tlog("[açıklama] sesli oturum başladı (\(auto ? "zamanlama" : "düğme"))")
+        lines.append("Sesli açıklama oturumu: soruyu okuyun, bitince “tamam” ya da “açıkla” deyin; sorular bitince “hepsi bitti” deyin ya da “Durdur”a basın.")
+        await say(auto ? ExplanationSay.scheduledStart : ExplanationSay.voiceStart)
 
+        var asked = 0
+        var quietResets = 0
+        var failures = 0
+        session: while !stopped {
+            await Task.yield()   // art arda hemen biten turlarda (dinleme açılamadı) başka işler de yürüsün
+            let quietLimit = quietResets < ExplanationRunner.quietLongResets ? ExplanationRunner.quietFirstSeconds : ExplanationRunner.quietLaterSeconds
+            progress = asked == 0 ? "Soru bekleniyor" : "\(asked) soru açıklandı · yeni soru bekleniyor"
+            let reason = await listenOnce(quietLimit: quietLimit)
+            let heard = ExplanationPhrases.questionText(transcript.text)
+            let words = heard.split(whereSeparator: { $0.isWhitespace }).count
+            tlog("[açıklama] sesli soru bitti (\(reason)): \(heard.count) harf dikte")
+            switch reason {
+            case .stopped:
+                return
+            case .broken(let message):
+                lines.append("✗ Konuşma tanıma bu telefonda çalışmıyor: \(message)")
+                lines.append(Say.noOnDevice)
+                await say(ExplanationSay.recognizerBroken)
+                return
+            case .quiet:
+                quietResets += 1
+                lines.append("\(Int(quietLimit / 60)) dakikadır ses gelmedi: bağlantılar yenileniyor (\(quietResets). kez)…")
+                guard await reconnect() else { return }
+                await say(ExplanationSay.reconnected)
+                continue session
+            case .failure(let message):
+                failures += 1
+                guard words > 0 else {
+                    lines.append("Dinleme koptu (\(message)): bağlantılar yenileniyor…")
+                    await wait(failures >= 3 ? ExplanationRunner.failureRetryLongSeconds : ExplanationRunner.failureRetrySeconds)
+                    guard !stopped, await reconnect() else { return }
+                    await say(ExplanationSay.reconnected)
+                    continue session
+                }
+                lines.append("Dinleme koptu (\(message)); alınan kadarı gönderiliyor.")
+            case .timeout:
+                guard words >= ExplanationRunner.noiseWords else {
+                    lines.append("Yalnız gürültü duyuldu; gönderilmedi.")
+                    continue session
+                }
+                lines.append("Süre doldu (\(Int(ExplanationRunner.voiceMaxSeconds / 60)) dakika); okunan kadarı gönderiliyor.")
+            case .trigger, .button, .finish:
+                break
+            }
+            quietResets = 0
+            if case .failure(_) = reason {} else { failures = 0 }
+            let finishing = reason == .finish
+            let audio = recorder.wavData()
+            let hasQuestion: Bool
+            switch reason {
+            case .finish: hasQuestion = words >= ExplanationRunner.finishQuestionWords
+            case .trigger: hasQuestion = words > 0
+            default: hasQuestion = words > 0 || audio != nil
+            }
+            if hasQuestion {
+                asked += 1
+                if recorder.truncated { lines.append("Kayıt çok uzundu; başı kısaltıldı.") }
+                let shown = heard.count > 160 ? String(heard.prefix(160)) + "…" : heard
+                lines.append(heard.isEmpty ? "✓ \(asked). soru alındı." : "✓ \(asked). soru alındı: “" + shown + "”")
+                await say(ExplanationSay.voiceTaken)
+                let explaining = self.explaining
+                await explainAndRead(source: .voice, dictation: heard, visual: nil, visualExtension: "", audio: audio) {
+                    try await explaining.explain(audio: audio, dictation: heard)
+                }
+                trimLines()
+            } else if !finishing {
+                lines.append("Soru duyulmadı; soruyu okuyup sonra “tamam” deyin.")
+                await say(ExplanationSay.noQuestion)
+                continue session
+            }
+            if finishing || stopped { break session }
+            await countdown()
+        }
+        guard !stopped else { return }
+        lines.append("✓ Oturum bitti: \(asked) soru açıklandı.")
+        await say(ExplanationSay.sessionEnd)
+    }
+
+    /// Bir soru dinlenir: gönderme ya da bitirme sözü, düğme, süre, uzun sessizlik, kopma ya da "Durdur"a kadar
+    private func listenOnce(quietLimit: TimeInterval) async -> VoiceEnd {
+        guard !stopped else { return .stopped }
         stage = .listening
         liveText = ""
         transcript.clear()
         recorder.reset()
         pendingVoiceEnd = nil
         listenerRestartCount = 0
+        heardSpeech = false
         listener.hints = .explanation
         listener.onEvent = { [weak self] event in self?.handleSpeech(event) }
         do {
             try listener.start()
         } catch {
             listener.onEvent = nil
-            lines.append("✗ Mikrofon dinlenemedi: \(error.localizedDescription)")
-            stage = .idle
-            return
+            return .failure(error.localizedDescription)
         }
-        lines.append("Dinleniyor: soruyu okuyun, bitince “Açıkla” deyin ya da “Bitti, açıkla”ya basın (en çok \(Int(ExplanationRunner.voiceMaxSeconds / 60)) dakika).")
         voiceTimers = [
-            scheduler.after(ExplanationRunner.voiceMaxSeconds) { [weak self] in self?.endVoice(.timeout) },
-            scheduler.after(ExplanationRunner.voiceSilenceSeconds) { [weak self] in
-                guard let self = self, self.transcript.isEmpty else { return }
-                self.endVoice(.silence)
+            scheduler.after(quietLimit) { [weak self] in
+                guard let self = self, !self.heardSpeech else { return }
+                self.endVoice(.quiet)
             }
         ]
         let reason = await waitVoiceEnd()
         voiceTimers.forEach { $0.cancel() }
         voiceTimers = []
+        commandTimer?.cancel()
+        commandTimer = nil
         listener.pause()
         listener.onEvent = nil
-        let heard = ExplanationRunner.questionText(transcript.text)
-        let audio = recorder.wavData()
-        let audioKB = (audio?.count ?? 0) / 1024
-        tlog("[açıklama] sesli soru bitti (\(reason)): \(heard.count) harf dikte, \(audioKB) KB ses")
-        switch reason {
-        case .stopped:
-            return
-        case .silence:
-            lines.append("✗ Mikrofondan söz duyulmadı. Vericinin açık ve sesinin kısık olmadığını denetleyin.")
-            await say(ExplanationSay.noSound)
-            return
-        case .failure(let message):
-            guard !heard.isEmpty || audio != nil else {
-                lines.append("✗ Dinleme durdu: \(message)")
-                return
+        return reason
+    }
+
+    /// Her açıklamadan sonra: "Yeni soru bekleniyor. Dört, üç, iki, bir", sonra dinleme
+    private func countdown() async {
+        guard !stopped else { return }
+        stage = .countdown
+        await say(ExplanationSay.nextQuestion)
+        for number in ExplanationSay.countdown {
+            guard !stopped else { return }
+            progress = "Yeni soru: " + number.lowercased(with: Locale(identifier: "tr_TR"))
+            await say(number)
+            await wait(ExplanationRunner.countdownGap)
+        }
+    }
+
+    /// Bağlantılar yenilenir: dinleme kapatılır, ses oturumu baştan kurulur (Lightning mikrofon + Bluetooth kulaklık) ve ikisi de gelene kadar
+    /// beklenir; internet yoksa internete geçilir. "Durdur"la false.
+    private func reconnect() async -> Bool {
+        stage = .reconnecting
+        progress = "Bağlantılar yenileniyor…"
+        listener.pause()
+        listener.onEvent = nil
+        route.setExternalMicMode(false)
+        await sleep(0.5)
+        var warned = false
+        while !stopped {
+            route.setExternalMicMode(true)
+            await sleep(0.5)
+            let mic = route.hasExternalMic()
+            let verdict = AudioRouting.verdict(route.snapshot())
+            if mic && verdict.headphonesOK { break }
+            if !warned {
+                warned = true
+                let why = mic ? "ses çıkışı Bluetooth kulaklık değil: " + verdict.hint : "Lightning girişinde mikrofon yok"
+                lines.append("✗ Ses bağlantısı yok (\(why)); gelince oturum sürecek.")
+                tlog("[açıklama] yeniden bağlanma: \(why)")
             }
-            lines.append("Dinleme durdu (\(message)); alınan kadarı gönderiliyor.")
-        case .timeout:
-            lines.append("Süre doldu (\(Int(ExplanationRunner.voiceMaxSeconds / 60)) dakika); okunan kadarı gönderiliyor.")
-        case .trigger, .button:
-            break
+            await wait(ExplanationRunner.reconnectRetrySeconds)
+            await Task.yield()
         }
-        guard !heard.isEmpty || audio != nil else {
-            lines.append("✗ Ses alınamadı.")
-            await say(ExplanationSay.noSound)
-            return
+        guard !stopped else { return false }
+        if !(await health.internetReachable()) {
+            lines.append("İnternet yok: internete geçiliyor…")
+            await backToInternet()
         }
-        if recorder.truncated { lines.append("Kayıt çok uzundu; başı kısaltıldı.") }
-        let shown = heard.count > 160 ? String(heard.prefix(160)) + "…" : heard
-        lines.append(heard.isEmpty ? "✓ Soru alındı." : "✓ Soru alındı: “" + shown + "”")
-        await say(ExplanationSay.voiceTaken)
-        let explaining = self.explaining
-        await explainAndRead(source: .voice, dictation: heard, visual: nil, visualExtension: "", audio: audio) {
-            try await explaining.explain(audio: audio, dictation: heard)
-        }
+        guard !stopped else { return false }
+        tlog("[açıklama] bağlantılar yenilendi")
+        lines.append("✓ Yeniden bağlanıldı.")
+        trimLines()
+        return true
+    }
+
+    private func trimLines() {
+        if lines.count > ExplanationRunner.maxLines { lines.removeFirst(lines.count - ExplanationRunner.maxLines) }
     }
 
     /// "Bitti, açıkla": sesle okunan soru gönderilir
@@ -384,6 +527,8 @@ final class ExplanationRunner: ObservableObject {
     private func end() {
         narrationTimer?.cancel()
         narrationTimer = nil
+        commandTimer?.cancel()
+        commandTimer = nil
         geminiJob = nil
         stage = .idle
         progress = ""
@@ -537,12 +682,13 @@ final class ExplanationRunner: ObservableObject {
         guidanceSpeaking = false
     }
 
-    /// Gemini beklenirken ara ara "Açıklama hazırlanıyor" (Ayarlar'daki boşluk bilgisi açıksa)
+    /// Gemini beklenirken Ayarlar'daki aralıkla "Cevap bekleniyor" (Ayarlar > Geniş açıklama; 0: söylenmez)
     private func armNarration() {
         narrationTimer?.cancel()
-        guard settings.gapNarration else { return }
-        let gap = max(ExplanationRunner.waitNarrationMin, TimeInterval(settings.gapNarrationSeconds * 2))
-        narrationTimer = scheduler.after(gap) { [weak self] in
+        narrationTimer = nil
+        let gap = settings.explanationWaitNotice
+        guard gap > 0 else { return }
+        narrationTimer = scheduler.after(TimeInterval(gap)) { [weak self] in
             guard let self = self, self.stage == .waiting, !self.stopped else { return }
             self.sayGuidanceAnyStage(ExplanationSay.preparing)
             self.armNarration()
@@ -567,13 +713,19 @@ final class ExplanationRunner: ObservableObject {
         case .partial(let text):
             transcript.update(partial: text)
             liveText = transcript.text
-            if TriggerDetector.match(in: transcript.text, words: ExplanationText.voiceTriggers) != nil { endVoice(.trigger) }
+            if !heardSpeech, !transcript.isEmpty {
+                // İlk söz: sessizlik sayacı durur, soru süresi başlar
+                heardSpeech = true
+                voiceTimers.forEach { $0.cancel() }
+                voiceTimers = [scheduler.after(ExplanationRunner.voiceMaxSeconds) { [weak self] in self?.endVoice(.timeout) }]
+            }
+            watchCommand()
         case .taskEnded:
             transcript.commitCurrent()
         case .failure(let message):
             endVoice(.failure(message))
-        case .recognizerDown(let message, _):
-            endVoice(.failure(message))
+        case .recognizerDown(let message, let permanent):
+            endVoice(permanent ? .broken(message) : .failure(message))
         case .engineStopped:
             // Ses yolu değişti (alıcı çıktı / takıldı): dinleme yeniden kurulur; ses kaydı kaldığı yerden sürer
             guard listenerRestartCount < ExplanationRunner.listenerRestarts else {
@@ -590,6 +742,17 @@ final class ExplanationRunner: ObservableObject {
             }
         case .alternatives(_), .englishPartial(_), .englishTaskEnded:
             break
+        }
+    }
+
+    /// Kaydın sonunda komut sözü varsa kısa bir süre susulması beklenir; söz sürerse (ya da değişirse) beklenmez
+    private func watchCommand() {
+        commandTimer?.cancel()
+        commandTimer = nil
+        guard ExplanationPhrases.match(transcript.text) != nil else { return }
+        commandTimer = scheduler.after(ExplanationRunner.commandSettleSeconds) { [weak self] in
+            guard let self = self, self.stage == .listening, let match = ExplanationPhrases.match(self.transcript.text) else { return }
+            self.endVoice(match.command == .finish ? .finish : .trigger)
         }
     }
 
@@ -611,10 +774,9 @@ final class ExplanationRunner: ObservableObject {
         return await withCheckedContinuation { voiceWaiter = $0 }
     }
 
-    /// Dikte metninden soru: sondaki "Açıkla" / "Cevapla" / "Gönder" atılır
+    /// Dikte metninden soru: sondaki komut sözleri ("tamam", "açıkla", "hepsi bitti"…) atılır
     static func questionText(_ text: String) -> String {
-        if let match = TriggerDetector.match(in: text, words: ExplanationText.voiceTriggers) { return match.question }
-        return text.trimmed
+        return ExplanationPhrases.questionText(text)
     }
 
     // MARK: Bağlantılar (kamera denemesindeki adımların aynısı)

@@ -83,7 +83,7 @@ final class NoCaptureStore: CaptureStoring {
     func delete(since cutoff: Date?) -> Int { return 0 }
 }
 
-/// Dosya sistemindeki klasör: `Documents/Cekimler` (Dosyalar uygulamasında "Bu iPhone'da > Sesli Kontrol > Cekimler").
+/// Dosya sistemindeki klasör: `Documents/Cekimler` (Dosyalar uygulamasında "Bu iPhone'da > Sesli Kontrol-Mikrofonlu > Cekimler").
 ///
 ///     Cekimler/Bekleyen/<tarih>_<kimlik>/foto.jpg (en net kare), sayfalar.pdf (saniyede bir fotoğraf), video.mp4, bilgi.json
 ///     Cekimler/Gonderilen/…      (cevap.txt da yazılır)

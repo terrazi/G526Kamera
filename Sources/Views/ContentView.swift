@@ -35,7 +35,7 @@ struct ContentView: View {
                 }
                 .padding()
             }
-            .navigationTitle("Sesli Kontrol")
+            .navigationTitle("Sesli Kontrol-Mikrofonlu")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {

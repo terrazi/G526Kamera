@@ -141,7 +141,8 @@ final class AppEnvironment: ObservableObject {
                                           scheduler: DispatchScheduler(),
                                           busyElsewhere: { [weak session] in
                                               !(session?.phase.isAtRest ?? true) || (testerBox?.running ?? false)
-                                          })
+                                          },
+                                          screen: SystemScreen())
         self.settings = settings
         self.camera = camera
         self.cameraController = cameraController
@@ -236,8 +237,8 @@ final class AppEnvironment: ObservableObject {
 
     /// Zamanlı başlatma: uygulama açıkken saat dolunca, ya da bildirime dokunulunca oturum başlar
     private func wireStartTriggers() {
-        starter.onFire = { [weak self] in self?.startExam() }
-        notificationRouter.onTap = { [weak self] in self?.startExam() }
+        starter.onFire = { [weak self] in self?.scheduledStart() }
+        notificationRouter.onTap = { [weak self] in self?.scheduledStart() }
         UNUserNotificationCenter.current().delegate = notificationRouter
         Publishers.CombineLatest(settings.$startEnabled, settings.$startMinutes)
             .receive(on: DispatchQueue.main)
@@ -245,6 +246,35 @@ final class AppEnvironment: ObservableObject {
                 Task { @MainActor in self?.starter.apply(enabled: enabled, minutes: minutes) }
             }
             .store(in: &cancellables)
+    }
+
+    /// Saat geldi (uygulama içi saat, bildirim ya da Kestirmeler'in açtığı seslikontrol://basla): Ayarlar > Başlama saati'nde seçilen bölüm açılır
+    /// (kullanıcı isteği 2027-01-02). Açıklama seçiliyse sınav dururken yaka mikrofonuyla sürekli açıklama oturumu başlar ve soru beklenir.
+    func scheduledStart() {
+        switch settings.scheduledSection {
+        case .exam:
+            startExam()
+        case .explanation:
+            guard session.phase.isAtRest else {
+                tlog("[açıklama] zamanlama: sınav sürüyor, açıklama oturumu başlatılmadı")
+                return
+            }
+            guard !explainer.running else {
+                tlog("[açıklama] zamanlama: açıklama zaten sürüyor")
+                return
+            }
+            tlog("[açıklama] zamanlama: yaka mikrofonuyla açıklama oturumu başlıyor")
+            Task { [weak self] in await self?.explainer.runVoice(auto: true) }
+        }
+    }
+
+    /// seslikontrol:// adresleri: "basla" seçilen bölümü açar, gerisi oturuma gider
+    func handleURL(_ url: URL) {
+        if ShortcutLink.isStartURL(url) {
+            scheduledStart()
+            return
+        }
+        session.handleURL(url)
     }
 
     /// Zamanlanmış sınav başlıyor: geniş açıklama sürüyorsa önce durdurulur (kamera ve ses ikisine birden verilemez), bitince sınav başlar

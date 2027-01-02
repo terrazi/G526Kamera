@@ -204,7 +204,7 @@ final class CameraTester: ObservableObject {
                 lastPhoto = series.shot.photo
                 let video = series.shot.video == nil ? "video yazılamadı" : "video \(series.shot.videoBytes / 1024) KB"
                 if captureStore.keepTrial(series.shot, report: series.report) != nil {
-                    lines.append("✓ Deneme bitti: \(series.shot.pageCount) sayfalık PDF, \(video). Telefonda Dosyalar > Sesli Kontrol > Cekimler > Deneme klasörüne yazıldı (Gemini'ye gönderilmedi).")
+                    lines.append("✓ Deneme bitti: \(series.shot.pageCount) sayfalık PDF, \(video). Telefonda Dosyalar > Sesli Kontrol-Mikrofonlu > Cekimler > Deneme klasörüne yazıldı (Gemini'ye gönderilmedi).")
                     lines.append(contentsOf: series.report.split(separator: "\n", omittingEmptySubsequences: true).dropFirst().map(String.init))
                 } else {
                     lines.append("✗ Deneme çekimi klasöre yazılamadı (yer kalmamış olabilir).")

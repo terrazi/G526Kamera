@@ -45,6 +45,8 @@ final class AppSettings: ObservableObject {
         static let explainByVoice = "v5.explainByVoice"
         static let answerRate = "v5.answerRate"
         static let sentencePause = "v5.sentencePause"
+        static let scheduledSection = "v5.scheduledSection"
+        static let explanationWaitNotice = "v5.explanationWaitNotice"
     }
 
     /// Kullanıcının verdiği kestirme adları. Uygulama ilk açıldığında (bir kez) ilgili alanlara yazılır; sonra Ayarlar'dan silinip
@@ -401,6 +403,31 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    /// Zamanlama gelince açılacak bölüm (kullanıcı isteği 2027-01-02): sınav (varsayılan, önceki sürümler) ya da yaka mikrofonuyla açıklama.
+    /// Açıklama seçiliyse saat gelince (seslikontrol://basla, uygulama içi saat ya da bildirim) program kendiliğinden soruyu beklemeye geçer.
+    @Published var scheduledSection: ScheduledSection {
+        didSet { defaults.set(scheduledSection.rawValue, forKey: Key.scheduledSection) }
+    }
+
+    /// Geniş açıklamada Gemini beklenirken "Cevap bekleniyor" bu aralıkla söylenir, saniye (kullanıcı isteği 2027-01-02; 0 = söylenmez).
+    @Published var explanationWaitNotice: Int {
+        didSet {
+            let fixed = AppSettings.clampWaitNotice(explanationWaitNotice)
+            if fixed != explanationWaitNotice { explanationWaitNotice = fixed; return }
+            defaults.set(explanationWaitNotice, forKey: Key.explanationWaitNotice)
+        }
+    }
+
+    static let waitNoticeRange = 0...60
+    static let waitNoticeStep = 5
+    static let waitNoticeDefault = 10
+
+    /// 0 (kapalı) ya da 5…60 sn, beşer saniyelik adımlarla
+    static func clampWaitNotice(_ seconds: Int) -> Int {
+        let bounded = min(max(seconds, waitNoticeRange.lowerBound), waitNoticeRange.upperBound)
+        return Int((Double(bounded) / Double(waitNoticeStep)).rounded()) * waitNoticeStep
+    }
+
     static func clampExplanationRepeats(_ count: Int) -> Int {
         return min(max(count, explanationRepeatsRange.lowerBound), explanationRepeatsRange.upperBound)
     }
@@ -471,6 +498,8 @@ final class AppSettings: ObservableObject {
         explainByVoice = defaults.object(forKey: Key.explainByVoice) as? Bool ?? false
         answerRatePercent = AnswerRate.clamp(defaults.object(forKey: Key.answerRate) as? Int ?? AnswerRate.normal)
         sentencePause = AppSettings.clampSentencePause(defaults.object(forKey: Key.sentencePause) as? Double ?? 0)
+        scheduledSection = ScheduledSection(rawValue: defaults.string(forKey: Key.scheduledSection) ?? "") ?? .exam
+        explanationWaitNotice = AppSettings.clampWaitNotice(defaults.object(forKey: Key.explanationWaitNotice) as? Int ?? AppSettings.waitNoticeDefault)
         clipboardMarker = defaults.object(forKey: ClipboardFlag.usesClipboardKey) as? Bool ?? true
         spokenWarnings = defaults.object(forKey: Key.spokenWarnings) as? Bool ?? true
         instantDetection = defaults.object(forKey: Key.instantDetection) as? Bool ?? true
